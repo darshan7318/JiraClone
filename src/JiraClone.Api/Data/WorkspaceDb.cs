@@ -7,9 +7,20 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : Identit
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
     public DbSet<WorkIssue> Issues => Set<WorkIssue>();
+    public DbSet<Sprint> Sprints => Set<Sprint>();
+    public DbSet<SprintIssue> SprintIssues => Set<SprintIssue>();
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<Sprint>().HasAlternateKey(s => new { s.ProjectId, s.Id });
+        builder.Entity<Sprint>().HasOne<Project>().WithMany().HasForeignKey(s => s.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Sprint>().Property(s => s.Name).HasMaxLength(120).IsRequired();
+        builder.Entity<Sprint>().Property(s => s.Goal).HasMaxLength(2000);
+        builder.Entity<Sprint>().Property(s => s.State).HasConversion<string>();
+        builder.Entity<Sprint>().HasIndex(s => new { s.ProjectId, s.State }).IsUnique().HasFilter("\"State\" = 'Active'");
+        builder.Entity<SprintIssue>().HasKey(s => new { s.SprintId, s.IssueId });
+        builder.Entity<SprintIssue>().HasOne<Sprint>().WithMany().HasForeignKey(s => new { s.ProjectId, s.SprintId }).HasPrincipalKey(s => new { s.ProjectId, s.Id }).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<SprintIssue>().HasOne<WorkIssue>().WithMany().HasForeignKey(s => new { s.ProjectId, s.IssueId }).HasPrincipalKey(i => new { i.ProjectId, i.Id }).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<WorkIssue>().HasIndex(i => new { i.ProjectId, i.Number }).IsUnique();
         builder.Entity<WorkIssue>().HasAlternateKey(i => new { i.ProjectId, i.Id });
         builder.Entity<WorkIssue>().HasOne<Project>().WithMany().HasForeignKey(i => i.ProjectId).OnDelete(DeleteBehavior.Cascade);
@@ -62,4 +73,22 @@ public sealed class WorkIssue
     public string? AssigneeId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public enum SprintState { Planned, Active, Closed }
+public sealed class Sprint
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ProjectId { get; set; }
+    public string Name { get; set; } = "";
+    public string Goal { get; set; } = "";
+    public SprintState State { get; set; } = SprintState.Planned;
+    public DateTimeOffset? StartsAt { get; set; }
+    public DateTimeOffset? EndsAt { get; set; }
+}
+public sealed class SprintIssue
+{
+    public Guid ProjectId { get; set; }
+    public Guid SprintId { get; set; }
+    public Guid IssueId { get; set; }
 }
