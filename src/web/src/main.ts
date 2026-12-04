@@ -22,6 +22,15 @@ interface Session { name: string; administrator: boolean; }
 <article class="project-row"><strong>{{project.key}}</strong><form (submit)="renameProject($event,project.id,rename.value)"><input #rename [value]="project.name" required maxlength="120" [attr.aria-label]="'Name for '+project.key"><button [disabled]="busy()">Save</button></form></article>
 } @empty {<p>No projects found.</p>}
 </section>
+<section><h2>Project membership</h2>
+<label for="membershipProject">Project</label><select id="membershipProject" #membershipProject (change)="selectProject(membershipProject.value)" [disabled]="busy()">
+<option value="">Select project</option>@for(project of projects();track project.id){<option [value]="project.id">{{project.key}} — {{project.name}}</option>}
+</select>
+@if(selectedProject()){
+<form (submit)="assignMember($event,assignment.value)"><label for="assignment">Workspace user</label><select id="assignment" #assignment required><option value="">Select user</option>@for(member of members();track member.id){<option [value]="member.id">{{member.email}}</option>}</select><button [disabled]="busy()">Assign member</button></form>
+@for(member of assignedMembers();track member.id){<article class="project-row"><span>{{member.email}}</span><button [disabled]="busy()" (click)="removeMember(member.id)">Remove</button></article>} @empty {<p>No assigned members.</p>}
+}
+</section>
 <section><h2>Workspace users</h2><form (submit)="createMember($event,memberEmail,memberPassword)">
 <label for="memberEmail">Email</label><input id="memberEmail" #memberEmail type="email" required maxlength="254">
 <label for="memberPassword">Initial password</label><input id="memberPassword" #memberPassword type="password" autocomplete="new-password" required minlength="12" maxlength="128">
@@ -43,6 +52,8 @@ interface Session { name: string; administrator: boolean; }
 </main>`})
 class App {
  private http=inject(HttpClient);
+ selectedProject=signal('');
+ assignedMembers=signal<Member[]>([]);
  members=signal<Member[]>([]);
  projects=signal<Project[]>([]);
  session=signal<Session|null>(null);
@@ -54,6 +65,27 @@ class App {
   try{this.session.set(await firstValueFrom(this.http.get<Session>('/api/auth/me')));await this.loadProjects();if(this.session()?.administrator)await this.loadMembers();}
   catch(e:any){this.session.set(null);if(e.status!==401)this.error.set('Unable to connect to the workspace.');}
   finally{this.loading.set(false);}
+ }
+ async selectProject(id:string){
+ this.selectedProject.set(id);this.assignedMembers.set([]);if(!id)return;
+ this.busy.set(true);this.error.set('');
+ try{await this.loadAssignedMembers(id);}
+ catch{this.error.set('Unable to load project membership.');}
+ finally{this.busy.set(false);}
+ }
+ private async loadAssignedMembers(id:string){
+ const list=await firstValueFrom(this.http.get<Member[]>('/api/projects/'+encodeURIComponent(id)+'/members'));
+ if(this.selectedProject()===id)this.assignedMembers.set(list);
+ }
+ async assignMember(event:Event,userId:string){event.preventDefault();await this.changeMembership(userId,false);}
+ async removeMember(userId:string){await this.changeMembership(userId,true);}
+ private async changeMembership(userId:string,remove:boolean){
+ const id=this.selectedProject();if(!id||!userId||this.busy())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();const url='/api/projects/'+encodeURIComponent(id)+'/members/'+encodeURIComponent(userId);const options={headers:{'X-XSRF-TOKEN':token}};
+ await firstValueFrom(remove?this.http.delete(url,options):this.http.put(url,null,options));await this.loadAssignedMembers(id);}
+ catch{this.error.set('Unable to update membership.');}
+ finally{this.busy.set(false);}
  }
  async loadMembers(){
  try{this.members.set(await firstValueFrom(this.http.get<Member[]>('/api/users')));}
@@ -90,7 +122,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
