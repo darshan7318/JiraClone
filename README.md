@@ -23,4 +23,9 @@ Angular + TypeScript, ASP.NET Core .NET 8 Web API, EF Core, SQLite initially wit
 ## Definition of done
 Implementation, tests, review, CI evidence and documentation. Never mark unverified work complete. No secrets, paid services, public deployment or unrelated repository changes. Keep engineering decisions and checkpoints in this repository.
 
-Status: initialized; application not yet implemented.
+## Engineering checkpoint
+
+- CI [#30](https://github.com/darshan7318/JiraClone/actions/runs/47343243371) passed .NET Release build, authentication/project membership smoke tests and Angular production build.
+- Implemented identity, project membership, issue CRUD (excluding deletion), and three-column Kanban with persisted status transitions. Browser and dedicated issue lifecycle tests remain open.
+- Sprint 05 domain model introduced in `0e36d900824f7f086d473e24a2729acb611365e5`: project-scoped sprint membership, planned/active/closed states, one active sprint per project. CI verification pending.
+- Next: additive schema upgrade, sprint lifecycle endpoints, backlog assignment and regression tests. Formal migrations, team management, contribution standards and acceptance review remain open; backlog checkboxes intentionally remain conservative.
