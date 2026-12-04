@@ -56,6 +56,14 @@ interface Session { name: string; administrator: boolean; }
 @if(sprint.state===1){<button [disabled]="busy()" (click)="transitionSprint(sprint.id,'Closed')">Complete sprint</button>}
 </article>
 } @empty {<p>No sprints yet.</p>}
+<h4>Plan sprint work</h4>
+<label>Target sprint<select #planSprint (change)="selectPlanningSprint(planSprint.value)" [disabled]="busy()"><option value="">Select sprint</option>@for(s of sprints();track s.id){<option [value]="s.id" [selected]="planningSprint()===s.id">{{s.name}}</option>}</select></label>
+@if(planningSprint()){
+<h4>Sprint issues ({{plannedIssues().length}})</h4>
+@for(i of plannedIssues();track i.id){<article class="project-row"><span>{{issueKey()}}-{{i.number}} · {{i.title}}</span><button [disabled]="busy() || planningClosed()" (click)="moveSprintIssue(i.id,true)">Return to backlog</button></article>} @empty {<p>No assigned issues.</p>}
+<h4>Product backlog ({{backlog().length}})</h4>
+@for(i of backlog();track i.id){<article class="project-row"><span>{{issueKey()}}-{{i.number}} · {{i.title}}</span><button [disabled]="busy() || planningClosed()" (click)="moveSprintIssue(i.id,false)">Add to sprint</button></article>} @empty {<p>No unplanned work.</p>}
+}
 </section>
 <div class="issue-filters"><label>Search issues <input #query type="search" [value]="issueQuery()" (input)="issueQuery.set(query.value)" placeholder="Title, description or issue key"></label><label>Priority <select #filterPriority [value]="priorityFilter()" (change)="priorityFilter.set(filterPriority.value)"><option value="">All priorities</option>@for(priority of priorityValues;track priority;let n=$index){<option [value]="n">{{priority}}</option>}</select></label><label>Type <select #filterType [value]="typeFilter()" (change)="typeFilter.set(filterType.value)"><option value="">All types</option>@for(type of typeLabels;track type;let n=$index){<option [value]="n">{{type}}</option>}</select></label><button type="button" (click)="clearIssueFilters()">Clear filters</button><p>{{filteredIssues().length}} of {{issues().length}} issues</p></div>
 <section class="kanban" aria-label="Kanban board">
@@ -105,6 +113,28 @@ interface Session { name: string; administrator: boolean; }
 </main>`})
 class App {
  private http=inject(HttpClient);
+ planningSprint=signal('');
+ plannedIssues=signal<Issue[]>([]);
+ backlog=signal<Issue[]>([]);
+ planningClosed(){return this.sprints().find(s=>s.id===this.planningSprint())?.state===2;}
+ private resetPlanning(){this.planningSprint.set('');this.plannedIssues.set([]);this.backlog.set([]);}
+ private async refreshPlanning(){
+ const id=this.issueProjectId(),sprint=this.planningSprint();if(!id||!sprint)return;
+ const base='/api/projects/'+encodeURIComponent(id);
+ const [backlog,planned]=await Promise.all([firstValueFrom(this.http.get<Issue[]>(base+'/backlog')),firstValueFrom(this.http.get<Issue[]>(base+'/sprints/'+encodeURIComponent(sprint)+'/issues'))]);
+ if(this.issueProjectId()===id&&this.planningSprint()===sprint){this.backlog.set(backlog);this.plannedIssues.set(planned);}
+ }
+ async selectPlanningSprint(id:string){
+ this.resetPlanning();this.planningSprint.set(id);if(!id)return;
+ this.busy.set(true);this.error.set('');
+ try{await this.refreshPlanning();}catch{this.error.set('Unable to load sprint planning.');}finally{this.busy.set(false);}
+ }
+ async moveSprintIssue(issueId:string,remove:boolean){
+ const id=this.issueProjectId(),sprint=this.planningSprint();if(!id||!sprint||this.busy()||this.planningClosed())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();const url='/api/projects/'+encodeURIComponent(id)+'/sprints/'+encodeURIComponent(sprint)+'/issues/'+encodeURIComponent(issueId);const options={headers:{'X-XSRF-TOKEN':token}};await firstValueFrom(remove?this.http.delete(url,options):this.http.put(url,null,options));await this.refreshPlanning();}
+ catch{this.error.set('Unable to update sprint assignment. Refresh and try again.');}finally{this.busy.set(false);}
+ }
  sprints=signal<Sprint[]>([]);
  sprintStates=['Planned','Active','Closed'];
  hasActiveSprint(){return this.sprints().some(s=>s.state===1);}
@@ -115,13 +145,13 @@ class App {
  async createSprint(event:Event,name:HTMLInputElement,goal:HTMLTextAreaElement){
  event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
  this.busy.set(true);this.error.set('');
- try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects/'+encodeURIComponent(id)+'/sprints',{name:name.value,goal:goal.value},{headers:{'X-XSRF-TOKEN':token}}));name.value='';goal.value='';await this.loadSprints(id);}
+ try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects/'+encodeURIComponent(id)+'/sprints',{name:name.value,goal:goal.value},{headers:{'X-XSRF-TOKEN':token}}));name.value='';goal.value='';await this.loadSprints(id);await this.refreshPlanning();}
  catch{this.error.set('Unable to create sprint.');}finally{this.busy.set(false);}
  }
  async transitionSprint(sprintId:string,state:string){
  const id=this.issueProjectId();if(!id||this.busy())return;
  this.busy.set(true);this.error.set('');
- try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/sprints/'+encodeURIComponent(sprintId)+'/state',{state},{headers:{'X-XSRF-TOKEN':token}}));await this.loadSprints(id);}
+ try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/sprints/'+encodeURIComponent(sprintId)+'/state',{state},{headers:{'X-XSRF-TOKEN':token}}));await this.loadSprints(id);await this.refreshPlanning();}
  catch{this.error.set('Unable to change sprint state.');}finally{this.busy.set(false);}
  }
  issueProjectId=signal('');
@@ -158,7 +188,7 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.issues.set([]);this.sprints.set([]);this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await Promise.all([this.loadIssues(id),this.loadSprints(id)]);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
@@ -169,18 +199,18 @@ class App {
  async saveIssue(event:Event,issue:Issue,title:string,description:string,priority:string){
  event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
  this.busy.set(true);this.error.set('');
- try{const token=await this.csrf();await firstValueFrom(this.http.put('/api/projects/'+encodeURIComponent(id)+'/issues/'+encodeURIComponent(issue.id),{title,description,priority,assigneeId:issue.assigneeId},{headers:{'X-XSRF-TOKEN':token}}));this.editingIssue.set(null);await this.loadIssues(id);}
+ try{const token=await this.csrf();await firstValueFrom(this.http.put('/api/projects/'+encodeURIComponent(id)+'/issues/'+encodeURIComponent(issue.id),{title,description,priority,assigneeId:issue.assigneeId},{headers:{'X-XSRF-TOKEN':token}}));this.editingIssue.set(null);await this.loadIssues(id);await this.refreshPlanning();}
  catch{this.error.set('Unable to save issue.');}finally{this.busy.set(false);}
  }
  async changeStatus(issueId:string,status:string){
  const id=this.issueProjectId();if(!id||this.busy())return;this.busy.set(true);this.error.set('');
- try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/issues/'+encodeURIComponent(issueId)+'/status',{status},{headers:{'X-XSRF-TOKEN':token}}));await this.loadIssues(id);}
- catch{this.error.set('Unable to change status.');await this.loadIssues(id);}finally{this.busy.set(false);}
+ try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/issues/'+encodeURIComponent(issueId)+'/status',{status},{headers:{'X-XSRF-TOKEN':token}}));await this.loadIssues(id);await this.refreshPlanning();}
+ catch{this.error.set('Unable to change status.');await this.loadIssues(id);await this.refreshPlanning();}finally{this.busy.set(false);}
  }
  async createIssue(event:Event,title:HTMLInputElement,description:HTMLTextAreaElement,type:string,priority:string){
  event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
  this.busy.set(true);this.error.set('');
- try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects/'+encodeURIComponent(id)+'/issues',{title:title.value,description:description.value,type,priority},{headers:{'X-XSRF-TOKEN':token}}));title.value='';description.value='';await this.loadIssues(id);}
+ try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects/'+encodeURIComponent(id)+'/issues',{title:title.value,description:description.value,type,priority},{headers:{'X-XSRF-TOKEN':token}}));title.value='';description.value='';await this.loadIssues(id);await this.refreshPlanning();}
  catch{this.error.set('Unable to create issue.');}finally{this.busy.set(false);}
  }
  async selectProject(id:string){
@@ -239,7 +269,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.sprints.set([]);this.clearIssueFilters();this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
