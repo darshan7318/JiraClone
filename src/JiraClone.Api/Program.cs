@@ -102,9 +102,24 @@ app.MapPut("/api/projects/{id:guid}", async (Guid id, RenameProjectRequest reque
     await db.SaveChangesAsync();
     return Results.Ok(project);
 }).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapGet("/api/users", async (UserManager<IdentityUser> users) => Results.Ok(await users.Users.AsNoTracking().OrderBy(u => u.UserName).Select(u => new { u.Id, u.Email }).ToListAsync())).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapPost("/api/users", async (CreateMemberRequest request, UserManager<IdentityUser> users, HttpContext context, IAntiforgery antiforgery) => {
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var email = request.Email?.Trim() ?? "";
+    if (email.Length > 254 || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(email) || string.IsNullOrEmpty(request.Password) || request.Password.Length > 128) return Results.BadRequest();
+    var user = new IdentityUser { UserName = email, Email = email, LockoutEnabled = true };
+    var result = await users.CreateAsync(user, request.Password);
+    if (!result.Succeeded) {
+        if (result.Errors.Any(e => e.Code is "DuplicateUserName" or "DuplicateEmail")) return Results.Conflict();
+        return Results.BadRequest(new { errors = result.Errors.Select(e => e.Code) });
+    }
+    return Results.Created("/api/users", new { user.Id, user.Email });
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
 app.Run();
 public sealed record LoginRequest(string Email, string Password);
 public partial class Program { }
 
 public sealed record ProjectRequest(string Key, string Name);
 public sealed record RenameProjectRequest(string Name);
+
+public sealed record CreateMemberRequest(string Email, string Password);
