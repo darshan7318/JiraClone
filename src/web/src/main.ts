@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+interface Summary { total:number; done:number; counts:{status:number;count:number}[]; activeSprint:Sprint|null; sprintCounts:{status:number;count:number}[]; }
 interface Sprint { id:string; name:string; goal:string; state:number; startsAt:string|null; endsAt:string|null; }
 interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
 interface Project { id:string; key:string; name:string; }
@@ -45,6 +46,13 @@ interface Session { name: string; administrator: boolean; }
 <section><h2>Issue directory</h2>
 <label for="issueProject">Project</label><select id="issueProject" #issueProject (change)="openIssues(issueProject.value)" [disabled]="busy()"><option value="">Select project</option>@for(project of projects();track project.id){<option [value]="project.id">{{project.key}} — {{project.name}}</option>}</select>
 @if(issueProjectId()){
+<section aria-label="Project progress"><h3>Project overview</h3>
+@if(summary();as stats){
+<div class="summary-grid"><article><small>Total issues</small><strong>{{stats.total}}</strong></article><article><small>Completed</small><strong>{{stats.done}}</strong></article><article><small>In progress</small><strong>{{countStatus(stats.counts,1)}}</strong></article><article><small>To do</small><strong>{{countStatus(stats.counts,0)}}</strong></article></div>
+<label>Project completion: {{completion(stats.done,stats.total)}}% <progress [value]="stats.done" [max]="stats.total || 1"></progress></label>
+@if(stats.activeSprint){<h4>{{stats.activeSprint.name}}</h4><p>{{countStatus(stats.sprintCounts,2)}} of {{totalCounts(stats.sprintCounts)}} issues completed</p><progress [value]="countStatus(stats.sprintCounts,2)" [max]="totalCounts(stats.sprintCounts)||1"></progress>} @else {<p>No active sprint.</p>}
+} @else {<p>Project summary unavailable.</p>}
+</section>
 <section aria-label="Sprint management"><h3>Sprints</h3>
 <form (submit)="createSprint($event,sprintName,sprintGoal)">
 <label>Sprint name<input #sprintName required maxlength="120"></label>
@@ -127,7 +135,7 @@ class App {
  async selectPlanningSprint(id:string){
  this.resetPlanning();this.planningSprint.set(id);if(!id)return;
  this.busy.set(true);this.error.set('');
- try{await this.refreshPlanning();}catch{this.error.set('Unable to load sprint planning.');}finally{this.busy.set(false);}
+ try{await this.refreshPlanning();await this.loadSummary(id);}catch{this.error.set('Unable to load sprint planning.');}finally{this.busy.set(false);}
  }
  async moveSprintIssue(issueId:string,remove:boolean){
  const id=this.issueProjectId(),sprint=this.planningSprint();if(!id||!sprint||this.busy()||this.planningClosed())return;
@@ -140,7 +148,7 @@ class App {
  hasActiveSprint(){return this.sprints().some(s=>s.state===1);}
  private async loadSprints(id:string){
  const list=await firstValueFrom(this.http.get<Sprint[]>('/api/projects/'+encodeURIComponent(id)+'/sprints'));
- if(this.issueProjectId()===id)this.sprints.set(list);
+ if(this.issueProjectId()===id)this.sprints.set(list);await this.loadSummary(id);
  }
  async createSprint(event:Event,name:HTMLInputElement,goal:HTMLTextAreaElement){
  event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
@@ -153,6 +161,14 @@ class App {
  this.busy.set(true);this.error.set('');
  try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/sprints/'+encodeURIComponent(sprintId)+'/state',{state},{headers:{'X-XSRF-TOKEN':token}}));await this.loadSprints(id);await this.refreshPlanning();}
  catch{this.error.set('Unable to change sprint state.');}finally{this.busy.set(false);}
+ }
+ summary=signal<Summary|null>(null);
+ countStatus(counts:{status:number;count:number}[],status:number){return counts.find(c=>c.status===status)?.count??0;}
+ totalCounts(counts:{count:number}[]){return counts.reduce((sum,c)=>sum+c.count,0);}
+ completion(done:number,total:number){return total?Math.round(done*100/total):0;}
+ private async loadSummary(id:string){
+ try{const stats=await firstValueFrom(this.http.get<Summary>('/api/projects/'+encodeURIComponent(id)+'/summary'));if(this.issueProjectId()===id)this.summary.set(stats);}
+ catch{if(this.issueProjectId()===id)this.summary.set(null);}
  }
  issueProjectId=signal('');
  issues=signal<Issue[]>([]);
@@ -188,13 +204,13 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await Promise.all([this.loadIssues(id),this.loadSprints(id)]);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
  private async loadIssues(id:string){
  const list=await firstValueFrom(this.http.get<Issue[]>('/api/projects/'+encodeURIComponent(id)+'/issues'));
- if(this.issueProjectId()===id)this.issues.set(list);
+ if(this.issueProjectId()===id)this.issues.set(list);await this.loadSummary(id);
  }
  async saveIssue(event:Event,issue:Issue,title:string,description:string,priority:string){
  event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
@@ -269,7 +285,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
