@@ -91,6 +91,15 @@ using (var scope = app.Services.CreateScope())
             );
             """);
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_SprintIssues_ProjectId_IssueId" ON "SprintIssues" ("ProjectId", "IssueId");""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "IssueComments" (
+                "Id" TEXT NOT NULL PRIMARY KEY, "ProjectId" TEXT NOT NULL, "IssueId" TEXT NOT NULL,
+                "AuthorId" TEXT NOT NULL, "Body" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL,
+                FOREIGN KEY ("ProjectId", "IssueId") REFERENCES "Issues" ("ProjectId", "Id") ON DELETE CASCADE,
+                FOREIGN KEY ("AuthorId") REFERENCES "AspNetUsers" ("Id") ON DELETE RESTRICT
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_IssueComments_ProjectId_IssueId" ON "IssueComments" ("ProjectId", "IssueId");""");
         await transaction.CommitAsync();
     }
     var email = builder.Configuration["Bootstrap:Email"];
@@ -340,6 +349,23 @@ app.MapGet("/api/projects/{projectId:guid}/summary", async (Guid projectId, Work
     var sprintCounts = active is null ? counts.Take(0).ToList() : await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId && db.SprintIssues.Any(si => si.ProjectId == projectId && si.SprintId == active.Id && si.IssueId == i.Id)).GroupBy(i => i.Status).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync();
     return Results.Ok(new { total = counts.Sum(c => c.count), done = counts.Where(c => c.status == IssueStatus.Done).Sum(c => c.count), counts, activeSprint = active, sprintCounts });
 }).RequireAuthorization();
+issues.MapGet("/{id:guid}/comments", async (Guid projectId, Guid id, int? page, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
+    var offset = Math.Clamp(page ?? 0, 0, 10000) * 50;
+    return Results.Ok(await db.Set<IssueComment>().AsNoTracking().Where(c => c.ProjectId == projectId && c.IssueId == id).OrderBy(c => c.Id).Skip(offset).Take(50).ToListAsync());
+});
+issues.MapPost("/{id:guid}/comments", async (Guid projectId, Guid id, CommentRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
+    var body = request.Body?.Trim() ?? "";
+    if (body.Length is < 1 or > 4000) return Results.BadRequest();
+    var comment = new IssueComment { ProjectId = projectId, IssueId = id, AuthorId = users.GetUserId(context.User)!, Body = body };
+    db.Set<IssueComment>().Add(comment);
+    await db.SaveChangesAsync();
+    return Results.Ok(comment);
+});
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
@@ -363,3 +389,5 @@ public sealed record ChangeIssueStatusRequest(string Status);
 public sealed record CreateSprintRequest(string Name, string? Goal, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt);
 
 public sealed record SprintStateRequest(string State);
+
+public sealed record CommentRequest(string Body);
