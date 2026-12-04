@@ -44,6 +44,7 @@ interface Session { name: string; administrator: boolean; }
 <section><h2>Issue directory</h2>
 <label for="issueProject">Project</label><select id="issueProject" #issueProject (change)="openIssues(issueProject.value)" [disabled]="busy()"><option value="">Select project</option>@for(project of projects();track project.id){<option [value]="project.id">{{project.key}} — {{project.name}}</option>}</select>
 @if(issueProjectId()){
+<div class="issue-filters"><label>Search issues <input #query type="search" [value]="issueQuery()" (input)="issueQuery.set(query.value)" placeholder="Title, description or issue key"></label><label>Priority <select #filterPriority [value]="priorityFilter()" (change)="priorityFilter.set(filterPriority.value)"><option value="">All priorities</option>@for(priority of priorityValues;track priority;let n=$index){<option [value]="n">{{priority}}</option>}</select></label><label>Type <select #filterType [value]="typeFilter()" (change)="typeFilter.set(filterType.value)"><option value="">All types</option>@for(type of typeLabels;track type;let n=$index){<option [value]="n">{{type}}</option>}</select></label><button type="button" (click)="clearIssueFilters()">Clear filters</button><p>{{filteredIssues().length}} of {{issues().length}} issues</p></div>
 <section class="kanban" aria-label="Kanban board">
 <h3>Board</h3>
 <div class="board-columns">
@@ -67,7 +68,7 @@ interface Session { name: string; administrator: boolean; }
 <label for="issueType">Type</label><select id="issueType" #issueType><option>Task</option><option>Story</option><option>Bug</option><option>Epic</option></select>
 <label for="issuePriority">Priority</label><select id="issuePriority" #issuePriority><option>Medium</option><option>Low</option><option>High</option><option>Critical</option></select>
 <button [disabled]="busy()">Create issue</button></form>
-@for(issue of issues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button></article>
+@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button></article>
 @if(editingIssue()===issue.id){
 <form (submit)="saveIssue($event,issue,editTitle.value,editDescription.value,editPriority.value)">
 <label>Title<input #editTitle [value]="issue.title" required maxlength="200"></label>
@@ -97,7 +98,16 @@ class App {
  statusValues=['Todo','InProgress','Done'];
  priorityValues=['Low','Medium','High','Critical'];
  editingIssue=signal<string|null>(null);
- issuesForStatus(status:number){return this.issues().filter(i=>i.status===status);}
+ issueQuery=signal('');
+ priorityFilter=signal('');
+ typeFilter=signal('');
+ typeLabels=['Epic','Story','Task','Bug','Subtask'];
+ filteredIssues(){
+ const q=this.issueQuery().trim().toLowerCase(),p=this.priorityFilter(),t=this.typeFilter();
+ return this.issues().filter(i=>(!p||String(i.priority)===p)&&(!t||String(i.type)===t)&&(!q||[i.title,i.description,this.issueKey()+'-'+i.number].some(v=>v.toLowerCase().includes(q))));
+ }
+ clearIssueFilters(){this.issueQuery.set('');this.priorityFilter.set('');this.typeFilter.set('');}
+ issuesForStatus(status:number){return this.filteredIssues().filter(i=>i.status===status);}
  dragIssue(event:DragEvent,id:string){if(!this.busy()&&event.dataTransfer){event.dataTransfer.setData('text/plain',id);event.dataTransfer.effectAllowed='move';}}
  async dropIssue(event:DragEvent,status:string){event.preventDefault();const id=event.dataTransfer?.getData('text/plain');const issue=this.issues().find(i=>i.id===id);if(issue&&this.statusValues[issue.status]!==status)await this.changeStatus(issue.id,status);}
  issueKey(){return this.projects().find(p=>p.id===this.issueProjectId())?.key??'';}
@@ -116,7 +126,7 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.issues.set([]);this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.issues.set([]);this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await this.loadIssues(id);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
@@ -197,7 +207,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
