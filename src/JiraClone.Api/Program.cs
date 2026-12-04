@@ -156,7 +156,40 @@ app.MapDelete("/api/projects/{id:guid}/members/{userId}", async (Guid id, string
     await db.ProjectMembers.Where(m => m.ProjectId == id && m.UserId == userId).ExecuteDeleteAsync();
     return Results.NoContent();
 }).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+var issues = app.MapGroup("/api/projects/{projectId:guid}/issues").RequireAuthorization();
+issues.MapGet("", async (Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    return Results.Ok(await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId).OrderBy(i => i.Number).ToListAsync());
+});
+issues.MapGet("/{id:guid}", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    var issue = await db.Issues.AsNoTracking().FirstOrDefaultAsync(i => i.ProjectId == projectId && i.Id == id);
+    return issue is null ? Results.NotFound() : Results.Ok(issue);
+});
+issues.MapPost("", async (Guid projectId, CreateIssueRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var title = request.Title?.Trim() ?? "";
+    var description = request.Description ?? "";
+    if (title.Length is < 1 or > 200 || description.Length > 10000 || !Enum.TryParse<IssueType>(request.Type, true, out var type) || !Enum.IsDefined(type) || !Enum.TryParse<IssuePriority>(request.Priority, true, out var priority) || !Enum.IsDefined(priority)) return Results.BadRequest();
+    if (type == IssueType.Subtask && request.ParentId is null) return Results.BadRequest();
+    if (request.ParentId is Guid parentId && !await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == parentId && i.Type != IssueType.Subtask)) return Results.BadRequest();
+    if (request.AssigneeId is not null && !await db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == request.AssigneeId)) return Results.BadRequest();
+    await using var tx = await db.Database.BeginTransactionAsync();
+    var number = (await db.Issues.Where(i => i.ProjectId == projectId).MaxAsync(i => (int?)i.Number) ?? 0) + 1;
+    var issue = new WorkIssue { ProjectId = projectId, Number = number, Title = title, Description = description, Type = type, Priority = priority, ParentId = request.ParentId, ReporterId = users.GetUserId(context.User)!, AssigneeId = request.AssigneeId };
+    db.Issues.Add(issue);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+    return Results.Created($"/api/projects/{projectId}/issues/{issue.Id}", issue);
+});
 app.Run();
+static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
+{
+    var userId = users.GetUserId(context.User);
+    var admin = context.User.IsInRole("Administrator");
+    return await db.Projects.AnyAsync(p => p.Id == projectId && (admin || db.ProjectMembers.Any(m => m.ProjectId == p.Id && m.UserId == userId)));
+}
 public sealed record LoginRequest(string Email, string Password);
 public partial class Program { }
 
@@ -164,3 +197,5 @@ public sealed record ProjectRequest(string Key, string Name);
 public sealed record RenameProjectRequest(string Name);
 
 public sealed record CreateMemberRequest(string Email, string Password);
+
+public sealed record CreateIssueRequest(string Title, string? Description, string Type, string Priority, Guid? ParentId, string? AssigneeId);
