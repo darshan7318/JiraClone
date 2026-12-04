@@ -277,6 +277,44 @@ sprints.MapGet("/{id:guid}", async (Guid projectId, Guid id, WorkspaceDb db, Htt
     var sprint = await db.Sprints.AsNoTracking().FirstOrDefaultAsync(s => s.ProjectId == projectId && s.Id == id);
     return sprint is null ? Results.NotFound() : Results.Ok(sprint);
 });
+sprints.MapPatch("/{id:guid}/state", async (Guid projectId, Guid id, SprintStateRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    await using var tx = await db.Database.BeginTransactionAsync();
+    var sprint = await db.Sprints.FirstOrDefaultAsync(s => s.ProjectId == projectId && s.Id == id);
+    if (sprint is null) return Results.NotFound();
+    if (request.State == "Active" && sprint.State == SprintState.Planned) {
+        if (await db.Sprints.AnyAsync(s => s.ProjectId == projectId && s.State == SprintState.Active)) return Results.Conflict();
+        sprint.State = SprintState.Active;
+        sprint.StartsAt ??= DateTimeOffset.UtcNow;
+    } else if (request.State == "Closed" && sprint.State == SprintState.Active) {
+        sprint.State = SprintState.Closed;
+        sprint.EndsAt = DateTimeOffset.UtcNow;
+    } else return Results.BadRequest();
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+    return Results.Ok(sprint);
+});
+sprints.MapGet("/{id:guid}/issues", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await db.Sprints.AnyAsync(s => s.ProjectId == projectId && s.Id == id)) return Results.NotFound();
+    return Results.Ok(await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId && db.SprintIssues.Any(si => si.ProjectId == projectId && si.SprintId == id && si.IssueId == i.Id)).OrderBy(i => i.Number).ToListAsync());
+});
+sprints.MapPut("/{id:guid}/issues/{issueId:guid}", async (Guid projectId, Guid id, Guid issueId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    await using var tx = await db.Database.BeginTransactionAsync();
+    var sprint = await db.Sprints.FirstOrDefaultAsync(s => s.ProjectId == projectId && s.Id == id);
+    if (sprint is null || !await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == issueId)) return Results.NotFound();
+    if (sprint.State == SprintState.Closed) return Results.Conflict();
+    if (!await db.SprintIssues.AnyAsync(si => si.SprintId == id && si.IssueId == issueId)) {
+        if (await db.SprintIssues.AnyAsync(si => si.ProjectId == projectId && si.IssueId == issueId && db.Sprints.Any(s => s.Id == si.SprintId && s.State != SprintState.Closed))) return Results.Conflict();
+        db.SprintIssues.Add(new SprintIssue { ProjectId = projectId, SprintId = id, IssueId = issueId });
+        await db.SaveChangesAsync();
+    }
+    await tx.CommitAsync();
+    return Results.NoContent();
+});
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
@@ -298,3 +336,5 @@ public sealed record UpdateIssueRequest(string Title, string? Description, strin
 public sealed record ChangeIssueStatusRequest(string Status);
 
 public sealed record CreateSprintRequest(string Name, string? Goal, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt);
+
+public sealed record SprintStateRequest(string State);
