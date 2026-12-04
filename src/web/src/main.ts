@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
-interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; }
+interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
 interface Project { id:string; key:string; name:string; }
 interface Member { id:string; email:string; }
 interface Session { name: string; administrator: boolean; }
@@ -50,7 +50,16 @@ interface Session { name: string; administrator: boolean; }
 <label for="issueType">Type</label><select id="issueType" #issueType><option>Task</option><option>Story</option><option>Bug</option><option>Epic</option></select>
 <label for="issuePriority">Priority</label><select id="issuePriority" #issuePriority><option>Medium</option><option>Low</option><option>High</option><option>Critical</option></select>
 <button [disabled]="busy()">Create issue</button></form>
-@for(issue of issues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span></article>} @empty {<p>No issues yet.</p>}
+@for(issue of issues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button></article>
+@if(editingIssue()===issue.id){
+<form (submit)="saveIssue($event,issue,editTitle.value,editDescription.value,editPriority.value)">
+<label>Title<input #editTitle [value]="issue.title" required maxlength="200"></label>
+<label>Description<textarea #editDescription [value]="issue.description" maxlength="10000"></textarea></label>
+<label>Priority<select #editPriority [value]="priorityValues[issue.priority]">@for(priority of priorityValues;track priority){<option [value]="priority" [selected]="priority===priorityValues[issue.priority]">{{priority}}</option>}</select></label>
+<button [disabled]="busy()">Save changes</button><button type="button" (click)="editingIssue.set(null)" [disabled]="busy()">Cancel</button>
+</form>
+}
+<label>Workflow status<select #nextStatus (change)="changeStatus(issue.id,nextStatus.value)" [disabled]="busy()">@for(status of statusValues;track status;let index=$index){<option [value]="status" [selected]="index===issue.status">{{statusLabels[index]}}</option>}</select></label>} @empty {<p>No issues yet.</p>}
 }
 </section>
 } @else {
@@ -68,6 +77,9 @@ class App {
  issueProjectId=signal('');
  issues=signal<Issue[]>([]);
  statusLabels=['To do','In progress','Done'];
+ statusValues=['Todo','InProgress','Done'];
+ priorityValues=['Low','Medium','High','Critical'];
+ editingIssue=signal<string|null>(null);
  issueKey(){return this.projects().find(p=>p.id===this.issueProjectId())?.key??'';}
  selectedProject=signal('');
  assignedMembers=signal<Member[]>([]);
@@ -84,13 +96,24 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.issues.set([]);if(!id)return;
+ this.issueProjectId.set(id);this.issues.set([]);this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await this.loadIssues(id);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
  private async loadIssues(id:string){
  const list=await firstValueFrom(this.http.get<Issue[]>('/api/projects/'+encodeURIComponent(id)+'/issues'));
  if(this.issueProjectId()===id)this.issues.set(list);
+ }
+ async saveIssue(event:Event,issue:Issue,title:string,description:string,priority:string){
+ event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.put('/api/projects/'+encodeURIComponent(id)+'/issues/'+encodeURIComponent(issue.id),{title,description,priority,assigneeId:issue.assigneeId},{headers:{'X-XSRF-TOKEN':token}}));this.editingIssue.set(null);await this.loadIssues(id);}
+ catch{this.error.set('Unable to save issue.');}finally{this.busy.set(false);}
+ }
+ async changeStatus(issueId:string,status:string){
+ const id=this.issueProjectId();if(!id||this.busy())return;this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/issues/'+encodeURIComponent(issueId)+'/status',{status},{headers:{'X-XSRF-TOKEN':token}}));await this.loadIssues(id);}
+ catch{this.error.set('Unable to change status.');await this.loadIssues(id);}finally{this.busy.set(false);}
  }
  async createIssue(event:Event,title:HTMLInputElement,description:HTMLTextAreaElement,type:string,priority:string){
  event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
@@ -154,7 +177,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
