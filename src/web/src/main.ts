@@ -4,6 +4,7 @@ import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 interface Summary { total:number; done:number; counts:{status:number;count:number}[]; activeSprint:Sprint|null; sprintCounts:{status:number;count:number}[]; }
 interface Sprint { id:string; name:string; goal:string; state:number; startsAt:string|null; endsAt:string|null; }
+interface IssueComment { id:string; body:string; authorId:string; createdAt:string; }
 interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
 interface Project { id:string; key:string; name:string; }
 interface Member { id:string; email:string; }
@@ -97,7 +98,15 @@ interface Session { name: string; administrator: boolean; }
 <label for="issueType">Type</label><select id="issueType" #issueType><option>Task</option><option>Story</option><option>Bug</option><option>Epic</option></select>
 <label for="issuePriority">Priority</label><select id="issuePriority" #issuePriority><option>Medium</option><option>Low</option><option>High</option><option>Critical</option></select>
 <button [disabled]="busy()">Create issue</button></form>
-@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button></article>
+@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button><button [disabled]="busy()" (click)="openDiscussion(issue.id)">Discussion</button></article>
+@if(discussionIssue()===issue.id){
+<section aria-label="Issue discussion"><h4>Discussion</h4>
+@for(comment of comments();track comment.id){<article><small>{{comment.createdAt}} · {{comment.authorId}}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{comment.body}}</p></article>} @empty {<p>No comments on this page.</p>}
+<button [disabled]="busy() || commentPage()===0" (click)="loadComments(commentPage()-1)">Previous</button>
+<button [disabled]="busy() || comments().length!==50" (click)="loadComments(commentPage()+1)">Next</button>
+<form (submit)="postComment($event,commentBody)"><label>Comment<textarea #commentBody required maxlength="4000"></textarea></label><button [disabled]="busy()">Post comment</button></form>
+<button (click)="resetDiscussion()" [disabled]="busy()">Close discussion</button></section>
+}
 @if(editingIssue()===issue.id){
 <form (submit)="saveIssue($event,issue,editTitle.value,editDescription.value,editPriority.value)">
 <label>Title<input #editTitle [value]="issue.title" required maxlength="200"></label>
@@ -175,6 +184,23 @@ class App {
  statusLabels=['To do','In progress','Done'];
  statusValues=['Todo','InProgress','Done'];
  priorityValues=['Low','Medium','High','Critical'];
+ discussionIssue=signal<string|null>(null);
+ comments=signal<IssueComment[]>([]);
+ commentPage=signal(0);
+ resetDiscussion(){this.discussionIssue.set(null);this.comments.set([]);this.commentPage.set(0);}
+ async openDiscussion(id:string){this.resetDiscussion();this.discussionIssue.set(id);await this.loadComments(0);}
+ private commentUrl(project:string,issue:string){return '/api/projects/'+encodeURIComponent(project)+'/issues/'+encodeURIComponent(issue)+'/comments';}
+ async loadComments(page:number){
+ const project=this.issueProjectId(),issue=this.discussionIssue();if(!project||!issue||page<0)return;
+ try{const rows=await firstValueFrom(this.http.get<IssueComment[]>(this.commentUrl(project,issue)+'?page='+page));if(this.issueProjectId()===project&&this.discussionIssue()===issue){this.comments.set(rows);this.commentPage.set(page);}}
+ catch{this.error.set('Unable to load comments.');}
+ }
+ async postComment(event:Event,body:HTMLTextAreaElement){
+ event.preventDefault();const project=this.issueProjectId(),issue=this.discussionIssue();if(!project||!issue||this.busy()||!body.value.trim())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.post(this.commentUrl(project,issue),{body:body.value},{headers:{'X-XSRF-TOKEN':token}}));body.value='';await this.loadComments(0);}
+ catch{this.error.set('Unable to post comment.');}finally{this.busy.set(false);}
+ }
  editingIssue=signal<string|null>(null);
  issueQuery=signal('');
  priorityFilter=signal('');
@@ -204,7 +230,7 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await Promise.all([this.loadIssues(id),this.loadSprints(id)]);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
@@ -285,7 +311,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.clearIssueFilters();this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
