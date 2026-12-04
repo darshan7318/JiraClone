@@ -333,6 +333,13 @@ sprints.MapDelete("/{id:guid}/issues/{issueId:guid}", async (Guid projectId, Gui
     await tx.CommitAsync();
     return Results.NoContent();
 });
+app.MapGet("/api/projects/{projectId:guid}/summary", async (Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    var counts = await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId).GroupBy(i => i.Status).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync();
+    var active = await db.Sprints.AsNoTracking().FirstOrDefaultAsync(s => s.ProjectId == projectId && s.State == SprintState.Active);
+    var sprintCounts = active is null ? counts.Take(0).ToList() : await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId && db.SprintIssues.Any(si => si.ProjectId == projectId && si.SprintId == active.Id && si.IssueId == i.Id)).GroupBy(i => i.Status).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync();
+    return Results.Ok(new { total = counts.Sum(c => c.count), done = counts.Where(c => c.status == IssueStatus.Done).Sum(c => c.count), counts, activeSprint = active, sprintCounts });
+}).RequireAuthorization();
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
