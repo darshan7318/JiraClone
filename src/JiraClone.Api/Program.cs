@@ -33,6 +33,21 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<WorkspaceDb>();
     await db.Database.EnsureCreatedAsync();
+    // Compatibility upgrade for preview databases created before project membership.
+    await using (var transaction = await db.Database.BeginTransactionAsync())
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "ProjectMembers" (
+                "ProjectId" TEXT NOT NULL,
+                "UserId" TEXT NOT NULL,
+                CONSTRAINT "PK_ProjectMembers" PRIMARY KEY ("ProjectId", "UserId"),
+                CONSTRAINT "FK_ProjectMembers_Projects_ProjectId" FOREIGN KEY ("ProjectId") REFERENCES "Projects" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_ProjectMembers_AspNetUsers_UserId" FOREIGN KEY ("UserId") REFERENCES "AspNetUsers" ("Id") ON DELETE CASCADE
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_ProjectMembers_UserId" ON "ProjectMembers" ("UserId");""");
+        await transaction.CommitAsync();
+    }
     var email = builder.Configuration["Bootstrap:Email"];
     var password = builder.Configuration["Bootstrap:Password"];
     if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(password))
