@@ -6,7 +6,7 @@ interface Issue { id:string; number:number; title:string; description:string; ty
 interface Project { id:string; key:string; name:string; }
 interface Member { id:string; email:string; }
 interface Session { name: string; administrator: boolean; }
-@Component({selector:'app-root',standalone:true,template:`
+@Component({selector:'app-root',standalone:true,styles:[`.board-columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.board-column{min-width:0;background:#64748b12;padding:12px;border:1px solid #64748b55;border-radius:8px}.board-card{padding:12px;margin:8px 0;border:1px solid #64748b66;border-radius:6px;cursor:grab;overflow-wrap:anywhere}.board-card select{max-width:100%}@media(max-width:720px){.board-columns{grid-template-columns:1fr}}`],template:`
 <header>JiraClone <small>Engineering workspace</small></header>
 <main>
 @if (loading()) { <p role="status">Loading workspace...</p> }
@@ -44,6 +44,23 @@ interface Session { name: string; administrator: boolean; }
 <section><h2>Issue directory</h2>
 <label for="issueProject">Project</label><select id="issueProject" #issueProject (change)="openIssues(issueProject.value)" [disabled]="busy()"><option value="">Select project</option>@for(project of projects();track project.id){<option [value]="project.id">{{project.key}} — {{project.name}}</option>}</select>
 @if(issueProjectId()){
+<section class="kanban" aria-label="Kanban board">
+<h3>Board</h3>
+<div class="board-columns">
+@for(status of statusValues;track status;let index=$index){
+<section class="board-column" (dragover)="$event.preventDefault()" (drop)="dropIssue($event,status)">
+<h4>{{statusLabels[index]}} ({{issuesForStatus(index).length}})</h4>
+@for(card of issuesForStatus(index);track card.id){
+<article class="board-card" [attr.draggable]="!busy()" (dragstart)="dragIssue($event,card.id)">
+<small>{{issueKey()}}-{{card.number}} · {{priorityValues[card.priority]}}</small>
+<p>{{card.title}}</p>
+<label>Move to <select #destination (change)="changeStatus(card.id,destination.value)" [disabled]="busy()">@for(value of statusValues;track value;let j=$index){<option [value]="value" [selected]="j===card.status">{{statusLabels[j]}}</option>}</select></label>
+</article>
+} @empty {<p>No issues</p>}
+</section>
+}
+</div>
+</section>
 <form (submit)="createIssue($event,issueTitle,issueDescription,issueType.value,issuePriority.value)">
 <label for="issueTitle">Title</label><input id="issueTitle" #issueTitle required maxlength="200">
 <label for="issueDescription">Description</label><textarea id="issueDescription" #issueDescription maxlength="10000"></textarea>
@@ -80,6 +97,9 @@ class App {
  statusValues=['Todo','InProgress','Done'];
  priorityValues=['Low','Medium','High','Critical'];
  editingIssue=signal<string|null>(null);
+ issuesForStatus(status:number){return this.issues().filter(i=>i.status===status);}
+ dragIssue(event:DragEvent,id:string){if(!this.busy()&&event.dataTransfer){event.dataTransfer.setData('text/plain',id);event.dataTransfer.effectAllowed='move';}}
+ async dropIssue(event:DragEvent,status:string){event.preventDefault();const id=event.dataTransfer?.getData('text/plain');const issue=this.issues().find(i=>i.id===id);if(issue&&this.statusValues[issue.status]!==status)await this.changeStatus(issue.id,status);}
  issueKey(){return this.projects().find(p=>p.id===this.issueProjectId())?.key??'';}
  selectedProject=signal('');
  assignedMembers=signal<Member[]>([]);
