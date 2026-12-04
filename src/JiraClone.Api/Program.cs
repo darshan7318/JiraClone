@@ -74,7 +74,12 @@ app.MapPost("/api/auth/logout", async (HttpContext context, IAntiforgery antifor
     return Results.NoContent();
 }).RequireAuthorization();
 app.MapGet("/api/auth/me", (HttpContext context) => Results.Ok(new { name = context.User.Identity?.Name, administrator = context.User.IsInRole("Administrator") })).RequireAuthorization();
-app.MapGet("/api/projects", async (WorkspaceDb db) => Results.Ok(await db.Projects.AsNoTracking().OrderBy(p => p.Key).ToListAsync())).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapGet("/api/projects", async (WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    var userId = users.GetUserId(context.User);
+    var query = db.Projects.AsNoTracking();
+    if (!context.User.IsInRole("Administrator")) query = query.Where(p => db.ProjectMembers.Any(m => m.ProjectId == p.Id && m.UserId == userId));
+    return Results.Ok(await query.OrderBy(p => p.Key).ToListAsync());
+}).RequireAuthorization();
 app.MapPost("/api/projects", async (ProjectRequest request, WorkspaceDb db, HttpContext context, IAntiforgery antiforgery) => {
     if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
     var key = request.Key?.Trim().ToUpperInvariant() ?? "";
@@ -88,10 +93,12 @@ app.MapPost("/api/projects", async (ProjectRequest request, WorkspaceDb db, Http
     catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException sqlite && sqlite.SqliteExtendedErrorCode == 2067) { return Results.Conflict(); }
     return Results.Created($"/api/projects/{project.Id}", project);
 }).RequireAuthorization(policy => policy.RequireRole("Administrator"));
-app.MapGet("/api/projects/{id:guid}", async (Guid id, WorkspaceDb db) => {
-    var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+app.MapGet("/api/projects/{id:guid}", async (Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    var userId = users.GetUserId(context.User);
+    var admin = context.User.IsInRole("Administrator");
+    var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id && (admin || db.ProjectMembers.Any(m => m.ProjectId == p.Id && m.UserId == userId)));
     return project is null ? Results.NotFound() : Results.Ok(project);
-}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+}).RequireAuthorization();
 app.MapPut("/api/projects/{id:guid}", async (Guid id, RenameProjectRequest request, WorkspaceDb db, HttpContext context, IAntiforgery antiforgery) => {
     if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
     var name = request.Name?.Trim() ?? "";
@@ -114,6 +121,25 @@ app.MapPost("/api/users", async (CreateMemberRequest request, UserManager<Identi
         return Results.BadRequest(new { errors = result.Errors.Select(e => e.Code) });
     }
     return Results.Created("/api/users", new { user.Id, user.Email });
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapGet("/api/projects/{id:guid}/members", async (Guid id, WorkspaceDb db) => {
+    if (!await db.Projects.AnyAsync(p => p.Id == id)) return Results.NotFound();
+    return Results.Ok(await (from m in db.ProjectMembers join u in db.Users on m.UserId equals u.Id where m.ProjectId == id select new { u.Id, u.Email }).ToListAsync());
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapPut("/api/projects/{id:guid}/members/{userId}", async (Guid id, string userId, WorkspaceDb db, HttpContext context, IAntiforgery antiforgery) => {
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    if (!await db.Projects.AnyAsync(p => p.Id == id) || !await db.Users.AnyAsync(u => u.Id == userId)) return Results.NotFound();
+    if (!await db.ProjectMembers.AnyAsync(m => m.ProjectId == id && m.UserId == userId)) {
+        db.ProjectMembers.Add(new ProjectMember { ProjectId = id, UserId = userId });
+        try { await db.SaveChangesAsync(); }
+        catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException sqlite && sqlite.SqliteExtendedErrorCode is 1555 or 2067) { }
+    }
+    return Results.NoContent();
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapDelete("/api/projects/{id:guid}/members/{userId}", async (Guid id, string userId, WorkspaceDb db, HttpContext context, IAntiforgery antiforgery) => {
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    await db.ProjectMembers.Where(m => m.ProjectId == id && m.UserId == userId).ExecuteDeleteAsync();
+    return Results.NoContent();
 }).RequireAuthorization(policy => policy.RequireRole("Administrator"));
 app.Run();
 public sealed record LoginRequest(string Email, string Password);
