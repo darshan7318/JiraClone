@@ -46,6 +46,32 @@ using (var scope = app.Services.CreateScope())
             );
             """);
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_ProjectMembers_UserId" ON "ProjectMembers" ("UserId");""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "Issues" (
+                "Id" TEXT NOT NULL PRIMARY KEY,
+                "ProjectId" TEXT NOT NULL,
+                "Number" INTEGER NOT NULL,
+                "ParentId" TEXT NULL,
+                "Title" TEXT NOT NULL,
+                "Description" TEXT NOT NULL,
+                "Type" TEXT NOT NULL,
+                "Status" TEXT NOT NULL,
+                "Priority" TEXT NOT NULL,
+                "ReporterId" TEXT NOT NULL,
+                "AssigneeId" TEXT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NOT NULL,
+                UNIQUE ("ProjectId", "Id"),
+                FOREIGN KEY ("ProjectId") REFERENCES "Projects" ("Id") ON DELETE CASCADE,
+                FOREIGN KEY ("ProjectId", "ParentId") REFERENCES "Issues" ("ProjectId", "Id") ON DELETE RESTRICT,
+                FOREIGN KEY ("ReporterId") REFERENCES "AspNetUsers" ("Id") ON DELETE RESTRICT,
+                FOREIGN KEY ("AssigneeId") REFERENCES "AspNetUsers" ("Id") ON DELETE RESTRICT
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_Issues_ProjectId_Number" ON "Issues" ("ProjectId", "Number");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_Issues_ProjectId_ParentId" ON "Issues" ("ProjectId", "ParentId");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_Issues_ReporterId" ON "Issues" ("ReporterId");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_Issues_AssigneeId" ON "Issues" ("AssigneeId");""");
         await transaction.CommitAsync();
     }
     var email = builder.Configuration["Bootstrap:Email"];
