@@ -90,6 +90,23 @@ python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["done"]==1 and d["
 expect 200 "$project/backlog"
 python3 -c 'import json,sys; assert not json.load(sys.stdin)' < "$tmp/body"
 echo 'Issue, sprint lifecycle, backlog and summary smoke tests passed.'
+comments="$project/issues/$issue/comments"
+expect 200 "$comments"
+python3 -c 'import json,sys; assert json.load(sys.stdin)==[]' < "$tmp/body"
+expect 400 -H 'Content-Type: application/json' -d '{"body":"No token"}' "$comments"
+expect 400 -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d '{"body":"   "}' "$comments"
+expect 200 -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d '{"body":"  Regression comment  "}' "$comments"
+comment=$(python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["body"]=="Regression comment" and d["authorId"] and d["issueId"]==sys.argv[1]; print(d["id"])' "$issue" < "$tmp/body")
+expect 200 "$comments?page=0"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d)==1 and d[0]["id"]==sys.argv[1]' "$comment" < "$tmp/body"
+expect 200 "$comments?page=1"
+python3 -c 'import json,sys; assert json.load(sys.stdin)==[]' < "$tmp/body"
+expect 404 "$base/api/projects/$restricted/issues/$issue/comments"
+jar="$memberjar"
+expect 404 "$comments"
+expect 404 -H 'Content-Type: application/json' -d '{"body":"Unauthorized"}' "$comments"
+jar="$adminjar"
+echo 'Comment persistence, validation, pagination and project isolation smoke tests passed.'
 expect 400 -X POST "$base/api/auth/logout"
 expect 200 "$base/api/auth/csrf"
 token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' < "$tmp/body")
