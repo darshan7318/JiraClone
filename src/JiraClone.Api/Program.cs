@@ -74,6 +74,37 @@ app.MapPost("/api/auth/logout", async (HttpContext context, IAntiforgery antifor
     return Results.NoContent();
 }).RequireAuthorization();
 app.MapGet("/api/auth/me", (HttpContext context) => Results.Ok(new { name = context.User.Identity?.Name, administrator = context.User.IsInRole("Administrator") })).RequireAuthorization();
+app.MapGet("/api/projects", async (WorkspaceDb db) => Results.Ok(await db.Projects.AsNoTracking().OrderBy(p => p.Key).ToListAsync())).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapPost("/api/projects", async (ProjectRequest request, WorkspaceDb db, HttpContext context, IAntiforgery antiforgery) => {
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var key = request.Key?.Trim().ToUpperInvariant() ?? "";
+    var name = request.Name?.Trim() ?? "";
+    if (!System.Text.RegularExpressions.Regex.IsMatch(key, "^[A-Z][A-Z0-9]{1,11}$") || name.Length is < 1 or > 120)
+        return Results.BadRequest(new { error = "Invalid project key or name." });
+    if (await db.Projects.AnyAsync(p => p.Key == key)) return Results.Conflict();
+    var project = new Project { Key = key, Name = name };
+    db.Projects.Add(project);
+    try { await db.SaveChangesAsync(); }
+    catch (DbUpdateException ex) when (ex.InnerException is Microsoft.Data.Sqlite.SqliteException sqlite && sqlite.SqliteExtendedErrorCode == 2067) { return Results.Conflict(); }
+    return Results.Created($"/api/projects/{project.Id}", project);
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapGet("/api/projects/{id:guid}", async (Guid id, WorkspaceDb db) => {
+    var project = await db.Projects.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+    return project is null ? Results.NotFound() : Results.Ok(project);
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
+app.MapPut("/api/projects/{id:guid}", async (Guid id, RenameProjectRequest request, WorkspaceDb db, HttpContext context, IAntiforgery antiforgery) => {
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var name = request.Name?.Trim() ?? "";
+    if (name.Length is < 1 or > 120) return Results.BadRequest();
+    var project = await db.Projects.FindAsync(id);
+    if (project is null) return Results.NotFound();
+    project.Name = name;
+    await db.SaveChangesAsync();
+    return Results.Ok(project);
+}).RequireAuthorization(policy => policy.RequireRole("Administrator"));
 app.Run();
 public sealed record LoginRequest(string Email, string Password);
 public partial class Program { }
+
+public sealed record ProjectRequest(string Key, string Name);
+public sealed record RenameProjectRequest(string Name);
