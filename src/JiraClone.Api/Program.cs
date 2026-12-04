@@ -353,7 +353,14 @@ issues.MapGet("/{id:guid}/comments", async (Guid projectId, Guid id, int? page, 
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
     if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
     var offset = Math.Clamp(page ?? 0, 0, 10000) * 50;
-    return Results.Ok(await db.Set<IssueComment>().AsNoTracking().Where(c => c.ProjectId == projectId && c.IssueId == id).OrderBy(c => c.Id).Skip(offset).Take(50).ToListAsync());
+    // SQLite stores DateTimeOffset as text; all application-generated comment timestamps are UTC.
+    // Explicit SQL ordering avoids EF Core SQLite's unsupported DateTimeOffset OrderBy translation.
+    var comments = await db.Set<IssueComment>().FromSqlInterpolated($"""
+        SELECT * FROM "IssueComments"
+        WHERE "ProjectId" = {projectId} AND "IssueId" = {id}
+        ORDER BY "CreatedAt" DESC, "Id" DESC LIMIT 50 OFFSET {offset}
+        """).AsNoTracking().ToListAsync();
+    return Results.Ok(comments);
 });
 issues.MapPost("/{id:guid}/comments", async (Guid projectId, Guid id, CommentRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
