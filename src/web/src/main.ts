@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+interface Sprint { id:string; name:string; goal:string; state:number; startsAt:string|null; endsAt:string|null; }
 interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
 interface Project { id:string; key:string; name:string; }
 interface Member { id:string; email:string; }
@@ -44,6 +45,18 @@ interface Session { name: string; administrator: boolean; }
 <section><h2>Issue directory</h2>
 <label for="issueProject">Project</label><select id="issueProject" #issueProject (change)="openIssues(issueProject.value)" [disabled]="busy()"><option value="">Select project</option>@for(project of projects();track project.id){<option [value]="project.id">{{project.key}} — {{project.name}}</option>}</select>
 @if(issueProjectId()){
+<section aria-label="Sprint management"><h3>Sprints</h3>
+<form (submit)="createSprint($event,sprintName,sprintGoal)">
+<label>Sprint name<input #sprintName required maxlength="120"></label>
+<label>Goal<textarea #sprintGoal maxlength="2000"></textarea></label>
+<button [disabled]="busy()">Create sprint</button></form>
+@for(sprint of sprints();track sprint.id){
+<article class="project-row"><strong>{{sprint.name}}</strong><span>{{sprintStates[sprint.state]}}</span><span>{{sprint.goal}}</span>
+@if(sprint.state===0){<button [disabled]="busy() || hasActiveSprint()" (click)="transitionSprint(sprint.id,'Active')">Start sprint</button>}
+@if(sprint.state===1){<button [disabled]="busy()" (click)="transitionSprint(sprint.id,'Closed')">Complete sprint</button>}
+</article>
+} @empty {<p>No sprints yet.</p>}
+</section>
 <div class="issue-filters"><label>Search issues <input #query type="search" [value]="issueQuery()" (input)="issueQuery.set(query.value)" placeholder="Title, description or issue key"></label><label>Priority <select #filterPriority [value]="priorityFilter()" (change)="priorityFilter.set(filterPriority.value)"><option value="">All priorities</option>@for(priority of priorityValues;track priority;let n=$index){<option [value]="n">{{priority}}</option>}</select></label><label>Type <select #filterType [value]="typeFilter()" (change)="typeFilter.set(filterType.value)"><option value="">All types</option>@for(type of typeLabels;track type;let n=$index){<option [value]="n">{{type}}</option>}</select></label><button type="button" (click)="clearIssueFilters()">Clear filters</button><p>{{filteredIssues().length}} of {{issues().length}} issues</p></div>
 <section class="kanban" aria-label="Kanban board">
 <h3>Board</h3>
@@ -92,6 +105,25 @@ interface Session { name: string; administrator: boolean; }
 </main>`})
 class App {
  private http=inject(HttpClient);
+ sprints=signal<Sprint[]>([]);
+ sprintStates=['Planned','Active','Closed'];
+ hasActiveSprint(){return this.sprints().some(s=>s.state===1);}
+ private async loadSprints(id:string){
+ const list=await firstValueFrom(this.http.get<Sprint[]>('/api/projects/'+encodeURIComponent(id)+'/sprints'));
+ if(this.issueProjectId()===id)this.sprints.set(list);
+ }
+ async createSprint(event:Event,name:HTMLInputElement,goal:HTMLTextAreaElement){
+ event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects/'+encodeURIComponent(id)+'/sprints',{name:name.value,goal:goal.value},{headers:{'X-XSRF-TOKEN':token}}));name.value='';goal.value='';await this.loadSprints(id);}
+ catch{this.error.set('Unable to create sprint.');}finally{this.busy.set(false);}
+ }
+ async transitionSprint(sprintId:string,state:string){
+ const id=this.issueProjectId();if(!id||this.busy())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.patch('/api/projects/'+encodeURIComponent(id)+'/sprints/'+encodeURIComponent(sprintId)+'/state',{state},{headers:{'X-XSRF-TOKEN':token}}));await this.loadSprints(id);}
+ catch{this.error.set('Unable to change sprint state.');}finally{this.busy.set(false);}
+ }
  issueProjectId=signal('');
  issues=signal<Issue[]>([]);
  statusLabels=['To do','In progress','Done'];
@@ -126,9 +158,9 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.issues.set([]);this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.issues.set([]);this.sprints.set([]);this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
- try{await this.loadIssues(id);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
+ try{await Promise.all([this.loadIssues(id),this.loadSprints(id)]);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
  private async loadIssues(id:string){
  const list=await firstValueFrom(this.http.get<Issue[]>('/api/projects/'+encodeURIComponent(id)+'/issues'));
@@ -207,7 +239,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.clearIssueFilters();this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);this.sprints.set([]);this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
