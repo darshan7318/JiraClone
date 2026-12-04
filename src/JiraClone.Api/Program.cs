@@ -183,6 +183,34 @@ issues.MapPost("", async (Guid projectId, CreateIssueRequest request, WorkspaceD
     await tx.CommitAsync();
     return Results.Created($"/api/projects/{projectId}/issues/{issue.Id}", issue);
 });
+issues.MapPut("/{id:guid}", async (Guid projectId, Guid id, UpdateIssueRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var issue = await db.Issues.FirstOrDefaultAsync(i => i.ProjectId == projectId && i.Id == id);
+    if (issue is null) return Results.NotFound();
+    var title = request.Title?.Trim() ?? "";
+    var description = request.Description ?? "";
+    if (title.Length is < 1 or > 200 || description.Length > 10000 || !Enum.TryParse<IssuePriority>(request.Priority, true, out var priority) || !Enum.IsDefined(priority)) return Results.BadRequest();
+    if (request.AssigneeId is not null && !await db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == request.AssigneeId)) return Results.BadRequest();
+    issue.Title = title;
+    issue.Description = description;
+    issue.Priority = priority;
+    issue.AssigneeId = request.AssigneeId;
+    issue.UpdatedAt = DateTimeOffset.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(issue);
+});
+issues.MapPatch("/{id:guid}/status", async (Guid projectId, Guid id, ChangeIssueStatusRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    if (!Enum.TryParse<IssueStatus>(request.Status, true, out var status) || !Enum.IsDefined(status)) return Results.BadRequest();
+    var issue = await db.Issues.FirstOrDefaultAsync(i => i.ProjectId == projectId && i.Id == id);
+    if (issue is null) return Results.NotFound();
+    issue.Status = status;
+    issue.UpdatedAt = DateTimeOffset.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(issue);
+});
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
@@ -199,3 +227,6 @@ public sealed record RenameProjectRequest(string Name);
 public sealed record CreateMemberRequest(string Email, string Password);
 
 public sealed record CreateIssueRequest(string Title, string? Description, string Type, string Priority, Guid? ParentId, string? AssigneeId);
+
+public sealed record UpdateIssueRequest(string Title, string? Description, string Priority, string? AssigneeId);
+public sealed record ChangeIssueStatusRequest(string Status);
