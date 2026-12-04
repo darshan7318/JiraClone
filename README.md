@@ -30,3 +30,9 @@ Implementation, tests, review, CI evidence and documentation. Never mark unverif
 - Planning uses server-authoritative backlog and sprint membership, refreshes both after changes and disables closed sprint mutations. Existing project authorization remains authoritative.
 - Next: verify planning build, add dedicated issue and sprint regression coverage, then estimation and collaboration. Browser interaction, legacy database upgrade tests, formal migrations and role-specific sprint permissions remain open.
 - Backlog checkboxes intentionally remain conservative until all acceptance evidence exists.
+
+## Engineering checkpoint — 2026-12-05
+
+- CI [#46](https://github.com/darshan7318/JiraClone/actions/runs/47413871889) passed Release compilation, API smoke tests (including comment regression additions at b782dbb), and Angular production build.
+- Sprint 06: persistent comments and Angular discussion implemented; newest-first pagination added using parameterized SQLite SQL, pending CI. UTC timestamps and ID tie-breaker provide deterministic ordering.
+- Next: verify ordering and pagination regression, then activity history and attachments. Author display, browser tests, formal migrations and release acceptance remain open.
