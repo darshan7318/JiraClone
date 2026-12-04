@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; }
 interface Project { id:string; key:string; name:string; }
 interface Member { id:string; email:string; }
 interface Session { name: string; administrator: boolean; }
@@ -40,6 +41,18 @@ interface Session { name: string; administrator: boolean; }
 } @else {<section><h2>Assigned projects</h2><button [disabled]="busy()" (click)="loadProjects()">Refresh</button>
 @for(project of projects();track project.id){<article class="project-row"><strong>{{project.key}}</strong><span>{{project.name}}</span></article>} @empty {<p>No assigned projects.</p>}
 </section>}
+<section><h2>Issue directory</h2>
+<label for="issueProject">Project</label><select id="issueProject" #issueProject (change)="openIssues(issueProject.value)" [disabled]="busy()"><option value="">Select project</option>@for(project of projects();track project.id){<option [value]="project.id">{{project.key}} — {{project.name}}</option>}</select>
+@if(issueProjectId()){
+<form (submit)="createIssue($event,issueTitle,issueDescription,issueType.value,issuePriority.value)">
+<label for="issueTitle">Title</label><input id="issueTitle" #issueTitle required maxlength="200">
+<label for="issueDescription">Description</label><textarea id="issueDescription" #issueDescription maxlength="10000"></textarea>
+<label for="issueType">Type</label><select id="issueType" #issueType><option>Task</option><option>Story</option><option>Bug</option><option>Epic</option></select>
+<label for="issuePriority">Priority</label><select id="issuePriority" #issuePriority><option>Medium</option><option>Low</option><option>High</option><option>Critical</option></select>
+<button [disabled]="busy()">Create issue</button></form>
+@for(issue of issues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span></article>} @empty {<p>No issues yet.</p>}
+}
+</section>
 } @else {
 <section class="login"><h1>Sign in</h1><p>Access your internal engineering workspace.</p>
 <form (submit)="login($event,email.value,password.value)">
@@ -52,6 +65,10 @@ interface Session { name: string; administrator: boolean; }
 </main>`})
 class App {
  private http=inject(HttpClient);
+ issueProjectId=signal('');
+ issues=signal<Issue[]>([]);
+ statusLabels=['To do','In progress','Done'];
+ issueKey(){return this.projects().find(p=>p.id===this.issueProjectId())?.key??'';}
  selectedProject=signal('');
  assignedMembers=signal<Member[]>([]);
  members=signal<Member[]>([]);
@@ -65,6 +82,21 @@ class App {
   try{this.session.set(await firstValueFrom(this.http.get<Session>('/api/auth/me')));await this.loadProjects();if(this.session()?.administrator)await this.loadMembers();}
   catch(e:any){this.session.set(null);if(e.status!==401)this.error.set('Unable to connect to the workspace.');}
   finally{this.loading.set(false);}
+ }
+ async openIssues(id:string){
+ this.issueProjectId.set(id);this.issues.set([]);if(!id)return;
+ this.busy.set(true);this.error.set('');
+ try{await this.loadIssues(id);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
+ }
+ private async loadIssues(id:string){
+ const list=await firstValueFrom(this.http.get<Issue[]>('/api/projects/'+encodeURIComponent(id)+'/issues'));
+ if(this.issueProjectId()===id)this.issues.set(list);
+ }
+ async createIssue(event:Event,title:HTMLInputElement,description:HTMLTextAreaElement,type:string,priority:string){
+ event.preventDefault();const id=this.issueProjectId();if(!id||this.busy())return;
+ this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects/'+encodeURIComponent(id)+'/issues',{title:title.value,description:description.value,type,priority},{headers:{'X-XSRF-TOKEN':token}}));title.value='';description.value='';await this.loadIssues(id);}
+ catch{this.error.set('Unable to create issue.');}finally{this.busy.set(false);}
  }
  async selectProject(id:string){
  this.selectedProject.set(id);this.assignedMembers.set([]);if(!id)return;
@@ -122,7 +154,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.issues.set([]);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
