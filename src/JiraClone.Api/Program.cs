@@ -72,6 +72,25 @@ using (var scope = app.Services.CreateScope())
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_Issues_ProjectId_ParentId" ON "Issues" ("ProjectId", "ParentId");""");
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_Issues_ReporterId" ON "Issues" ("ReporterId");""");
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_Issues_AssigneeId" ON "Issues" ("AssigneeId");""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "Sprints" (
+                "Id" TEXT NOT NULL PRIMARY KEY, "ProjectId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL, "Goal" TEXT NOT NULL, "State" TEXT NOT NULL,
+                "StartsAt" TEXT NULL, "EndsAt" TEXT NULL,
+                UNIQUE ("ProjectId", "Id"),
+                FOREIGN KEY ("ProjectId") REFERENCES "Projects" ("Id") ON DELETE CASCADE
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_Sprints_ProjectId_State" ON "Sprints" ("ProjectId", "State") WHERE "State" = 'Active';""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "SprintIssues" (
+                "ProjectId" TEXT NOT NULL, "SprintId" TEXT NOT NULL, "IssueId" TEXT NOT NULL,
+                PRIMARY KEY ("SprintId", "IssueId"),
+                FOREIGN KEY ("ProjectId", "SprintId") REFERENCES "Sprints" ("ProjectId", "Id") ON DELETE CASCADE,
+                FOREIGN KEY ("ProjectId", "IssueId") REFERENCES "Issues" ("ProjectId", "Id") ON DELETE CASCADE
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_SprintIssues_ProjectId_IssueId" ON "SprintIssues" ("ProjectId", "IssueId");""");
         await transaction.CommitAsync();
     }
     var email = builder.Configuration["Bootstrap:Email"];
@@ -237,6 +256,27 @@ issues.MapPatch("/{id:guid}/status", async (Guid projectId, Guid id, ChangeIssue
     await db.SaveChangesAsync();
     return Results.Ok(issue);
 });
+var sprints = app.MapGroup("/api/projects/{projectId:guid}/sprints").RequireAuthorization();
+sprints.MapGet("", async (Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    return Results.Ok(await db.Sprints.AsNoTracking().Where(s => s.ProjectId == projectId).OrderBy(s => s.Name).ToListAsync());
+});
+sprints.MapPost("", async (Guid projectId, CreateSprintRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var name = request.Name?.Trim() ?? "";
+    var goal = request.Goal?.Trim() ?? "";
+    if (name.Length is < 1 or > 120 || goal.Length > 2000 || (request.StartsAt.HasValue && request.EndsAt.HasValue && request.EndsAt.Value <= request.StartsAt.Value)) return Results.BadRequest();
+    var sprint = new Sprint { ProjectId = projectId, Name = name, Goal = goal, StartsAt = request.StartsAt, EndsAt = request.EndsAt };
+    db.Sprints.Add(sprint);
+    await db.SaveChangesAsync();
+    return Results.Created($"/api/projects/{projectId}/sprints/{sprint.Id}", sprint);
+});
+sprints.MapGet("/{id:guid}", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    var sprint = await db.Sprints.AsNoTracking().FirstOrDefaultAsync(s => s.ProjectId == projectId && s.Id == id);
+    return sprint is null ? Results.NotFound() : Results.Ok(sprint);
+});
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
@@ -256,3 +296,5 @@ public sealed record CreateIssueRequest(string Title, string? Description, strin
 
 public sealed record UpdateIssueRequest(string Title, string? Description, string Priority, string? AssigneeId);
 public sealed record ChangeIssueStatusRequest(string Status);
+
+public sealed record CreateSprintRequest(string Name, string? Goal, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt);
