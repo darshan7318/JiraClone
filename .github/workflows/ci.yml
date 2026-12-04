@@ -1,0 +1,25 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build src/JiraClone.Api -c Release
+      - name: API smoke test
+        run: |
+          dotnet run --project src/JiraClone.Api -c Release --no-build --urls http://localhost:5080 > /tmp/api.log 2>&1 &
+          trap 'kill $! || true' EXIT
+          curl --retry 15 --retry-connrefused --retry-delay 2 --fail http://localhost:5080/api/health
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+        working-directory: src/web
+      - run: npm run build
+        working-directory: src/web
