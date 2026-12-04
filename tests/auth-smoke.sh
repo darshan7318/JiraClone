@@ -101,6 +101,19 @@ expect 200 "$comments?page=0"
 python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d)==1 and d[0]["id"]==sys.argv[1]' "$comment" < "$tmp/body"
 expect 200 "$comments?page=1"
 python3 -c 'import json,sys; assert json.load(sys.stdin)==[]' < "$tmp/body"
+# Fill one complete page plus one overflow row; verify exact newest-first order.
+printf '%s\n' "$comment" > "$tmp/comment-ids"
+for n in $(seq 1 50); do
+  expect 200 -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d "{\"body\":\"Ordering regression $n\"}" "$comments"
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < "$tmp/body" >> "$tmp/comment-ids"
+done
+expect 200 "$comments?page=0"
+python3 -c 'import json,sys; expected=open(sys.argv[1]).read().splitlines()[::-1]; assert [c["id"] for c in json.load(sys.stdin)]==expected[:50]' "$tmp/comment-ids" < "$tmp/body"
+expect 200 "$comments?page=1"
+python3 -c 'import json,sys; expected=open(sys.argv[1]).read().splitlines()[::-1]; assert [c["id"] for c in json.load(sys.stdin)]==expected[50:]' "$tmp/comment-ids" < "$tmp/body"
+expect 200 "$comments?page=2"
+python3 -c 'import json,sys; assert json.load(sys.stdin)==[]' < "$tmp/body"
+echo 'Chronological comment ordering and full page boundary tests passed.'
 expect 404 "$base/api/projects/$restricted/issues/$issue/comments"
 jar="$memberjar"
 expect 404 "$comments"
