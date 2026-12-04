@@ -7,8 +7,8 @@ interface Session { name: string; administrator: boolean; }
 <header>JiraClone <small>Engineering workspace</small></header>
 <main>
 @if (loading()) { <p role="status">Loading workspace...</p> }
-@else if (session(); as user) {
-<nav aria-label="Workspace"><strong>{{user.name}}</strong> · {{user.administrator ? 'Administrator' : 'Member'}} <button [disabled]="busy()" (click)="logout()">Sign out</button></nav>
+@else if (session()) {
+<nav aria-label="Workspace"><strong>{{session()?.name}}</strong> · {{session()?.administrator ? 'Administrator' : 'Member'}} <button [disabled]="busy()" (click)="logout()">Sign out</button></nav>
 <h1>Workspace overview</h1><section><h2>Welcome to JiraClone</h2><p>Project management features are under development.</p></section>
 } @else {
 <section class="login"><h1>Sign in</h1><p>Access your internal engineering workspace.</p>
