@@ -12,6 +12,10 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : Identit
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<IssueComment>().ToTable("IssueComments");
+        builder.Entity<IssueComment>().HasOne<WorkIssue>().WithMany().HasForeignKey(c => new { c.ProjectId, c.IssueId }).HasPrincipalKey(i => new { i.ProjectId, i.Id }).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<IssueComment>().HasOne<IdentityUser>().WithMany().HasForeignKey(c => c.AuthorId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<IssueComment>().Property(c => c.Body).HasMaxLength(4000).IsRequired();
         builder.Entity<Sprint>().HasAlternateKey(s => new { s.ProjectId, s.Id });
         builder.Entity<Sprint>().HasOne<Project>().WithMany().HasForeignKey(s => s.ProjectId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Sprint>().Property(s => s.Name).HasMaxLength(120).IsRequired();
@@ -91,4 +95,13 @@ public sealed class SprintIssue
     public Guid ProjectId { get; set; }
     public Guid SprintId { get; set; }
     public Guid IssueId { get; set; }
+}
+
+public sealed class IssueComment {
+ public Guid Id { get; set; } = Guid.NewGuid();
+ public Guid ProjectId { get; set; }
+ public Guid IssueId { get; set; }
+ public string AuthorId { get; set; } = "";
+ public string Body { get; set; } = "";
+ public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
