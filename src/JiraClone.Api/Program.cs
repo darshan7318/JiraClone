@@ -315,6 +315,24 @@ sprints.MapPut("/{id:guid}/issues/{issueId:guid}", async (Guid projectId, Guid i
     await tx.CommitAsync();
     return Results.NoContent();
 });
+app.MapGet("/api/projects/{projectId:guid}/backlog", async (Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    return Results.Ok(await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId && i.Status != IssueStatus.Done &&
+        !db.SprintIssues.Any(si => si.ProjectId == projectId && si.IssueId == i.Id &&
+            db.Sprints.Any(s => s.Id == si.SprintId && s.State != SprintState.Closed)))
+        .OrderBy(i => i.Number).ToListAsync());
+}).RequireAuthorization();
+sprints.MapDelete("/{id:guid}/issues/{issueId:guid}", async (Guid projectId, Guid id, Guid issueId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    await using var tx = await db.Database.BeginTransactionAsync();
+    var sprint = await db.Sprints.FirstOrDefaultAsync(s => s.ProjectId == projectId && s.Id == id);
+    if (sprint is null || !await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == issueId)) return Results.NotFound();
+    if (sprint.State == SprintState.Closed) return Results.Conflict();
+    await db.SprintIssues.Where(si => si.ProjectId == projectId && si.SprintId == id && si.IssueId == issueId).ExecuteDeleteAsync();
+    await tx.CommitAsync();
+    return Results.NoContent();
+});
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
