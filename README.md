@@ -23,9 +23,10 @@ Angular + TypeScript, ASP.NET Core .NET 8 Web API, EF Core, SQLite initially wit
 ## Definition of done
 Implementation, tests, review, CI evidence and documentation. Never mark unverified work complete. No secrets, paid services, public deployment or unrelated repository changes. Keep engineering decisions and checkpoints in this repository.
 
-## Engineering checkpoint
+## Engineering checkpoint — 2026-12-04
 
-- CI [#30](https://github.com/darshan7318/JiraClone/actions/runs/47343243371) passed .NET Release build, authentication/project membership smoke tests and Angular production build.
-- Implemented identity, project membership, issue CRUD (excluding deletion), and three-column Kanban with persisted status transitions. Browser and dedicated issue lifecycle tests remain open.
-- Sprint 05 domain model introduced in `0e36d900824f7f086d473e24a2729acb611365e5`: project-scoped sprint membership, planned/active/closed states, one active sprint per project. CI verification pending.
-- Next: additive schema upgrade, sprint lifecycle endpoints, backlog assignment and regression tests. Formal migrations, team management, contribution standards and acceptance review remain open; backlog checkboxes intentionally remain conservative.
+- CI [#37](https://github.com/darshan7318/JiraClone/actions/runs/47348692080) passed .NET Release compilation, existing API smoke tests and Angular production compilation at b56cc68.
+- Sprint 05: sprint schema, lifecycle, backlog endpoints and Angular sprint management implemented. Interactive assignment and removal added in 944ae30; CI pending for that change.
+- Planning uses server-authoritative backlog and sprint membership, refreshes both after changes and disables closed sprint mutations. Existing project authorization remains authoritative.
+- Next: verify planning build, add dedicated issue and sprint regression coverage, then estimation and collaboration. Browser interaction, legacy database upgrade tests, formal migrations and role-specific sprint permissions remain open.
+- Backlog checkboxes intentionally remain conservative until all acceptance evidence exists.
