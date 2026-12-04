@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+interface Project { id:string; key:string; name:string; }
 interface Session { name: string; administrator: boolean; }
 @Component({selector:'app-root',standalone:true,template:`
 <header>JiraClone <small>Engineering workspace</small></header>
@@ -9,7 +10,18 @@ interface Session { name: string; administrator: boolean; }
 @if (loading()) { <p role="status">Loading workspace...</p> }
 @else if (session()) {
 <nav aria-label="Workspace"><strong>{{session()?.name}}</strong> · {{session()?.administrator ? 'Administrator' : 'Member'}} <button [disabled]="busy()" (click)="logout()">Sign out</button></nav>
-<h1>Workspace overview</h1><section><h2>Welcome to JiraClone</h2><p>Project management features are under development.</p></section>
+<h1>Projects</h1>
+@if(session()?.administrator){
+<section><h2>Create project</h2><form class="project-form" (submit)="createProject($event,key,name)">
+<label for="key">Project key</label><input id="key" #key required maxlength="12" pattern="[A-Za-z][A-Za-z0-9]{1,11}">
+<label for="name">Project name</label><input id="name" #name required maxlength="120">
+<button [disabled]="busy()">Create project</button></form></section>
+<section><h2>Project directory</h2><button [disabled]="busy()" (click)="loadProjects()">Refresh</button>
+@for(project of projects();track project.id){
+<article class="project-row"><strong>{{project.key}}</strong><form (submit)="renameProject($event,project.id,rename.value)"><input #rename [value]="project.name" required maxlength="120" [attr.aria-label]="'Name for '+project.key"><button [disabled]="busy()">Save</button></form></article>
+} @empty {<p>No projects found.</p>}
+</section>
+} @else {<p>Project access requires administrator privileges at this stage.</p>}
 } @else {
 <section class="login"><h1>Sign in</h1><p>Access your internal engineering workspace.</p>
 <form (submit)="login($event,email.value,password.value)">
@@ -22,15 +34,32 @@ interface Session { name: string; administrator: boolean; }
 </main>`})
 class App {
  private http=inject(HttpClient);
+ projects=signal<Project[]>([]);
  session=signal<Session|null>(null);
  loading=signal(true);
  busy=signal(false);
  error=signal('');
  constructor(){void this.restore();}
  private async restore(){
-  try{this.session.set(await firstValueFrom(this.http.get<Session>('/api/auth/me')));}
+  try{this.session.set(await firstValueFrom(this.http.get<Session>('/api/auth/me')));if(this.session()?.administrator)await this.loadProjects();}
   catch(e:any){this.session.set(null);if(e.status!==401)this.error.set('Unable to connect to the workspace.');}
   finally{this.loading.set(false);}
+ }
+ async loadProjects(){
+ try{this.projects.set(await firstValueFrom(this.http.get<Project[]>('/api/projects')));}
+ catch{this.error.set('Unable to load projects.');}
+ }
+ async createProject(event:Event,key:HTMLInputElement,name:HTMLInputElement){
+ event.preventDefault();if(this.busy())return;this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/projects',{key:key.value,name:name.value},{headers:{'X-XSRF-TOKEN':token}}));key.value='';name.value='';await this.loadProjects();}
+ catch(e:any){this.error.set(e.status===409?'Project key already exists.':'Unable to create project.');}
+ finally{this.busy.set(false);}
+ }
+ async renameProject(event:Event,id:string,name:string){
+ event.preventDefault();if(this.busy())return;this.busy.set(true);this.error.set('');
+ try{const token=await this.csrf();await firstValueFrom(this.http.put('/api/projects/'+encodeURIComponent(id),{name},{headers:{'X-XSRF-TOKEN':token}}));await this.loadProjects();}
+ catch{this.error.set('Unable to rename project.');}
+ finally{this.busy.set(false);}
  }
  private async csrf(){return (await firstValueFrom(this.http.get<{token:string}>('/api/auth/csrf'))).token;}
  async login(event:Event,email:string,password:string){
@@ -41,7 +70,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
