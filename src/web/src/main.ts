@@ -4,6 +4,7 @@ import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 interface Summary { total:number; done:number; counts:{status:number;count:number}[]; activeSprint:Sprint|null; sprintCounts:{status:number;count:number}[]; }
 interface Sprint { id:string; name:string; goal:string; state:number; startsAt:string|null; endsAt:string|null; }
+interface IssueActivity { id:string; kind:string; actorId:string; actorName?:string; previousValue:string|null; currentValue:string|null; createdAt:string; }
 interface IssueComment { id:string; body:string; authorId:string; authorName?:string; createdAt:string; }
 interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
 interface Project { id:string; key:string; name:string; }
@@ -98,7 +99,11 @@ interface Session { name: string; administrator: boolean; }
 <label for="issueType">Type</label><select id="issueType" #issueType><option>Task</option><option>Story</option><option>Bug</option><option>Epic</option></select>
 <label for="issuePriority">Priority</label><select id="issuePriority" #issuePriority><option>Medium</option><option>Low</option><option>High</option><option>Critical</option></select>
 <button [disabled]="busy()">Create issue</button></form>
-@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button><button [disabled]="busy()" (click)="openDiscussion(issue.id)">Discussion</button></article>
+@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button><button [disabled]="busy()" (click)="openDiscussion(issue.id)">Discussion</button><button [disabled]="busy()" (click)="openActivity(issue.id)">History</button></article>
+@if(activityIssue()===issue.id){<section aria-label="Issue activity"><h4>Activity history</h4>
+@for(entry of activity();track entry.id){<article style="overflow-wrap:anywhere"><small>{{entry.createdAt}} · {{entry.actorName || entry.actorId}}</small><p>{{entry.kind}}</p>@if(entry.previousValue!==null || entry.currentValue!==null){<p>{{entry.previousValue ?? "—"}} → {{entry.currentValue ?? "—"}}</p>}</article>} @empty {<p>No activity on this page.</p>}
+<button [disabled]="busy() || activityPage()===0" (click)="loadActivity(activityPage()-1)">Previous</button><button [disabled]="busy() || activity().length!==50" (click)="loadActivity(activityPage()+1)">Next</button><button [disabled]="busy()" (click)="loadActivity(0)">Refresh history</button><button [disabled]="busy()" (click)="resetActivity()">Close history</button></section>}
+
 @if(discussionIssue()===issue.id){
 <section aria-label="Issue discussion"><h4>Discussion</h4>
 @for(comment of comments();track comment.id){<article><small>{{comment.createdAt}} · {{comment.authorName || comment.authorId}}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{comment.body}}</p></article>} @empty {<p>No comments on this page.</p>}
@@ -184,6 +189,17 @@ class App {
  statusLabels=['To do','In progress','Done'];
  statusValues=['Todo','InProgress','Done'];
  priorityValues=['Low','Medium','High','Critical'];
+ activityIssue=signal<string|null>(null);
+ activity=signal<IssueActivity[]>([]);
+ activityPage=signal(0);
+ resetActivity(){this.activityIssue.set(null);this.activity.set([]);this.activityPage.set(0);}
+ async openActivity(id:string){this.resetActivity();this.activityIssue.set(id);await this.loadActivity(0);}
+ async loadActivity(page:number){
+ const project=this.issueProjectId(),issue=this.activityIssue();if(!project||!issue||page<0||this.busy())return;
+ this.busy.set(true);this.error.set('');
+ try{const rows=await firstValueFrom(this.http.get<IssueActivity[]>('/api/projects/'+encodeURIComponent(project)+'/issues/'+encodeURIComponent(issue)+'/activity?page='+page));if(this.issueProjectId()===project&&this.activityIssue()===issue){this.activity.set(rows);this.activityPage.set(page);}}
+ catch{this.activity.set([]);this.error.set('Unable to load activity history.');}finally{this.busy.set(false);}
+ }
  discussionIssue=signal<string|null>(null);
  comments=signal<IssueComment[]>([]);
  commentPage=signal(0);
@@ -230,7 +246,7 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.resetActivity();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await Promise.all([this.loadIssues(id),this.loadSprints(id)]);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
@@ -311,7 +327,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.clearIssueFilters();this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.resetActivity();this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
