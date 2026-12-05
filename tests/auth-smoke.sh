@@ -103,6 +103,16 @@ python3 -c 'import json,sys; d=json.load(sys.stdin); events={x["kind"]:x for x i
 expect 200 -X PUT -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d '{"title":"Updated task","description":"Updated description","priority":"High"}' "$project/issues/$issue"
 expect 200 "$activity"
 python3 -c 'import json,sys; assert len(json.load(sys.stdin))==5' < "$tmp/body"
+# Regrant membership before assignment; verify actor and assignment history.
+expect 204 -X PUT -H "X-XSRF-TOKEN: $token" "$project/members/$member"
+assignment=$(python3 -c 'import json,sys; print(json.dumps(dict(title="Updated task",description="Updated description",priority="High",assigneeId=sys.argv[1])))' "$member")
+expect 200 -X PUT -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d "$assignment" "$project/issues/$issue"
+expect 200 "$activity"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d)==6; e=d[0]; assert e["kind"]=="AssigneeChanged" and e["currentValue"]==sys.argv[1] and e["previousValue"] is None; assert all(x["actorName"]==sys.argv[2] for x in d)' "$member" "$email" < "$tmp/body"
+jar="$memberjar"
+expect 200 "$activity"
+jar="$adminjar"
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$project/members/$member"
 expect 400 "$activity?page=-1"
 expect 404 "$base/api/projects/$restricted/issues/$issue/activity"
 jar="$memberjar"
