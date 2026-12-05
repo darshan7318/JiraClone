@@ -360,7 +360,14 @@ issues.MapGet("/{id:guid}/comments", async (Guid projectId, Guid id, int? page, 
         WHERE "ProjectId" = {projectId} AND "IssueId" = {id}
         ORDER BY "CreatedAt" DESC, "Id" DESC LIMIT 50 OFFSET {offset}
         """).AsNoTracking().ToListAsync();
-    return Results.Ok(comments);
+    // Resolve only authors of the authorized page, without exposing Identity records.
+    var authorIds = comments.Select(c => c.AuthorId).Distinct().ToArray();
+    var authors = await users.Users.AsNoTracking().Where(u => authorIds.Contains(u.Id))
+        .Select(u => new { u.Id, u.UserName }).ToDictionaryAsync(u => u.Id, u => u.UserName);
+    return Results.Ok(comments.Select(c => new {
+        c.Id, c.ProjectId, c.IssueId, c.AuthorId, c.Body, c.CreatedAt,
+        AuthorName = authors.GetValueOrDefault(c.AuthorId) ?? "Former user"
+    }));
 });
 issues.MapPost("/{id:guid}/comments", async (Guid projectId, Guid id, CommentRequest request, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
