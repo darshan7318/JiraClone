@@ -100,6 +100,15 @@ using (var scope = app.Services.CreateScope())
             );
             """);
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_IssueComments_ProjectId_IssueId" ON "IssueComments" ("ProjectId", "IssueId");""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "IssueActivities" (
+                "Id" TEXT NOT NULL PRIMARY KEY, "ProjectId" TEXT NOT NULL, "IssueId" TEXT NOT NULL,
+                "ActorId" TEXT NOT NULL, "Kind" TEXT NOT NULL, "PreviousValue" TEXT NULL,
+                "CurrentValue" TEXT NULL, "CreatedAt" TEXT NOT NULL,
+                FOREIGN KEY ("ProjectId", "IssueId") REFERENCES "Issues" ("ProjectId", "Id") ON DELETE CASCADE
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_IssueActivities_ProjectId_IssueId_CreatedAt" ON "IssueActivities" ("ProjectId", "IssueId", "CreatedAt");""");
         await transaction.CommitAsync();
     }
     var email = builder.Configuration["Bootstrap:Email"];
@@ -260,6 +269,8 @@ issues.MapPatch("/{id:guid}/status", async (Guid projectId, Guid id, ChangeIssue
     if (!Enum.TryParse<IssueStatus>(request.Status, true, out var status) || !Enum.IsDefined(status)) return Results.BadRequest();
     var issue = await db.Issues.FirstOrDefaultAsync(i => i.ProjectId == projectId && i.Id == id);
     if (issue is null) return Results.NotFound();
+    if (issue.Status != status)
+        db.Set<IssueActivity>().Add(new IssueActivity { ProjectId = projectId, IssueId = id, ActorId = users.GetUserId(context.User)!, Kind = "StatusChanged", PreviousValue = issue.Status.ToString(), CurrentValue = status.ToString() });
     issue.Status = status;
     issue.UpdatedAt = DateTimeOffset.UtcNow;
     await db.SaveChangesAsync();
@@ -379,6 +390,13 @@ issues.MapPost("/{id:guid}/comments", async (Guid projectId, Guid id, CommentReq
     db.Set<IssueComment>().Add(comment);
     await db.SaveChangesAsync();
     return Results.Ok(comment);
+});
+issues.MapGet("/{id:guid}/activity", async (Guid projectId, Guid id, int? page, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
+    var index = page ?? 0;
+    if (index < 0 || index > 10000) return Results.BadRequest();
+    return Results.Ok(await db.Set<IssueActivity>().AsNoTracking().Where(a => a.ProjectId == projectId && a.IssueId == id).OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip(index * 50).Take(50).ToListAsync());
 });
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
