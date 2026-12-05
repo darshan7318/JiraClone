@@ -406,7 +406,10 @@ issues.MapGet("/{id:guid}/activity", async (Guid projectId, Guid id, int? page, 
     if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
     var index = page ?? 0;
     if (index < 0 || index > 10000) return Results.BadRequest();
-    return Results.Ok(await db.Set<IssueActivity>().AsNoTracking().Where(a => a.ProjectId == projectId && a.IssueId == id).OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip(index * 50).Take(50).ToListAsync());
+    var entries = await db.Set<IssueActivity>().AsNoTracking().Where(a => a.ProjectId == projectId && a.IssueId == id).OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Skip(index * 50).Take(50).ToListAsync();
+    var actorIds = entries.Select(a => a.ActorId).Distinct().ToArray();
+    var actors = await users.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).Select(u => new { u.Id, u.UserName }).ToDictionaryAsync(u => u.Id, u => u.UserName);
+    return Results.Ok(entries.Select(a => new { a.Id, a.ProjectId, a.IssueId, a.ActorId, a.Kind, a.PreviousValue, a.CurrentValue, a.CreatedAt, ActorName = actors.GetValueOrDefault(a.ActorId) ?? "Former user" }));
 });
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
