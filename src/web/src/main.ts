@@ -4,7 +4,7 @@ import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 interface Summary { total:number; done:number; counts:{status:number;count:number}[]; activeSprint:Sprint|null; sprintCounts:{status:number;count:number}[]; }
 interface Sprint { id:string; name:string; goal:string; state:number; startsAt:string|null; endsAt:string|null; }
-interface IssueComment { id:string; body:string; authorId:string; createdAt:string; }
+interface IssueComment { id:string; body:string; authorId:string; authorName?:string; createdAt:string; }
 interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
 interface Project { id:string; key:string; name:string; }
 interface Member { id:string; email:string; }
@@ -101,7 +101,7 @@ interface Session { name: string; administrator: boolean; }
 @for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button><button [disabled]="busy()" (click)="openDiscussion(issue.id)">Discussion</button></article>
 @if(discussionIssue()===issue.id){
 <section aria-label="Issue discussion"><h4>Discussion</h4>
-@for(comment of comments();track comment.id){<article><small>{{comment.createdAt}} · {{comment.authorId}}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{comment.body}}</p></article>} @empty {<p>No comments on this page.</p>}
+@for(comment of comments();track comment.id){<article><small>{{comment.createdAt}} · {{comment.authorName || comment.authorId}}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">{{comment.body}}</p></article>} @empty {<p>No comments on this page.</p>}
 <button [disabled]="busy() || commentPage()===0" (click)="loadComments(commentPage()-1)">Previous</button>
 <button [disabled]="busy() || comments().length!==50" (click)="loadComments(commentPage()+1)">Next</button>
 <form (submit)="postComment($event,commentBody)"><label>Comment<textarea #commentBody required maxlength="4000"></textarea></label><button [disabled]="busy()">Post comment</button></form>
