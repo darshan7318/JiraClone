@@ -242,6 +242,7 @@ issues.MapPost("", async (Guid projectId, CreateIssueRequest request, WorkspaceD
     var number = (await db.Issues.Where(i => i.ProjectId == projectId).MaxAsync(i => (int?)i.Number) ?? 0) + 1;
     var issue = new WorkIssue { ProjectId = projectId, Number = number, Title = title, Description = description, Type = type, Priority = priority, ParentId = request.ParentId, ReporterId = users.GetUserId(context.User)!, AssigneeId = request.AssigneeId };
     db.Issues.Add(issue);
+    db.Set<IssueActivity>().Add(new IssueActivity { ProjectId = projectId, IssueId = issue.Id, ActorId = issue.ReporterId, Kind = "Created" });
     await db.SaveChangesAsync();
     await tx.CommitAsync();
     return Results.Created($"/api/projects/{projectId}/issues/{issue.Id}", issue);
@@ -255,6 +256,15 @@ issues.MapPut("/{id:guid}", async (Guid projectId, Guid id, UpdateIssueRequest r
     var description = request.Description ?? "";
     if (title.Length is < 1 or > 200 || description.Length > 10000 || !Enum.TryParse<IssuePriority>(request.Priority, true, out var priority) || !Enum.IsDefined(priority)) return Results.BadRequest();
     if (request.AssigneeId is not null && !await db.ProjectMembers.AnyAsync(m => m.ProjectId == projectId && m.UserId == request.AssigneeId)) return Results.BadRequest();
+    void RecordChange(string kind, string? before, string? after) {
+        if (before != after)
+            db.Set<IssueActivity>().Add(new IssueActivity { ProjectId = projectId, IssueId = id, ActorId = users.GetUserId(context.User)!, Kind = kind, PreviousValue = before, CurrentValue = after });
+    }
+    RecordChange("TitleChanged", issue.Title, title);
+    if (issue.Description != description)
+        db.Set<IssueActivity>().Add(new IssueActivity { ProjectId = projectId, IssueId = id, ActorId = users.GetUserId(context.User)!, Kind = "DescriptionChanged" });
+    RecordChange("PriorityChanged", issue.Priority.ToString(), priority.ToString());
+    RecordChange("AssigneeChanged", issue.AssigneeId, request.AssigneeId);
     issue.Title = title;
     issue.Description = description;
     issue.Priority = priority;
