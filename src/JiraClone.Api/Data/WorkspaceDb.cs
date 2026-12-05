@@ -12,6 +12,10 @@ public sealed class WorkspaceDb(DbContextOptions<WorkspaceDb> options) : Identit
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<IssueActivity>().ToTable("IssueActivities");
+        builder.Entity<IssueActivity>().HasOne<WorkIssue>().WithMany().HasForeignKey(a => new { a.ProjectId, a.IssueId }).HasPrincipalKey(i => new { i.ProjectId, i.Id }).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<IssueActivity>().HasIndex(a => new { a.ProjectId, a.IssueId, a.CreatedAt });
+        builder.Entity<IssueActivity>().Property(a => a.Kind).HasMaxLength(40).IsRequired();
         builder.Entity<IssueComment>().ToTable("IssueComments");
         builder.Entity<IssueComment>().HasOne<WorkIssue>().WithMany().HasForeignKey(c => new { c.ProjectId, c.IssueId }).HasPrincipalKey(i => new { i.ProjectId, i.Id }).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<IssueComment>().HasOne<IdentityUser>().WithMany().HasForeignKey(c => c.AuthorId).OnDelete(DeleteBehavior.Restrict);
@@ -104,4 +108,16 @@ public sealed class IssueComment {
  public string AuthorId { get; set; } = "";
  public string Body { get; set; } = "";
  public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class IssueActivity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ProjectId { get; set; }
+    public Guid IssueId { get; set; }
+    public string ActorId { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string? PreviousValue { get; set; }
+    public string? CurrentValue { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
