@@ -468,6 +468,20 @@ issues.MapGet("/{id:guid}/attachments/{attachmentId:guid}", async (Guid projectI
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
     return Results.File(file.Content, "application/octet-stream", file.Name);
 });
+issues.MapDelete("/{id:guid}/attachments/{attachmentId:guid}", async (Guid projectId, Guid id, Guid attachmentId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    var userId = users.GetUserId(context.User);
+    var admin = context.User.IsInRole("Administrator");
+    var deleted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        DELETE FROM "IssueAttachments"
+        WHERE "ProjectId" = {projectId} AND "IssueId" = {id} AND "Id" = {attachmentId}
+          AND ({admin} OR ("UploaderId" = {userId} AND EXISTS (
+              SELECT 1 FROM "ProjectMembers" WHERE "ProjectId" = {projectId} AND "UserId" = {userId}
+          )))
+        """, context.RequestAborted);
+    return deleted == 1 ? Results.NoContent() : Results.NotFound();
+});
 issues.MapGet("/{id:guid}/attachments", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
     if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
