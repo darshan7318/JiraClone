@@ -184,6 +184,23 @@ expect 404 "$attachments/$attachment"
 expect 404 --data-binary @"$tmp/upload" "$attachments?name=denied.bin"
 jar="$adminjar"
 echo 'Attachment round-trip, download headers, validation and authorization smoke tests passed.'
+# Project byte quota: nine full-size uploads plus the existing small file fit.
+truncate -s 5242880 "$tmp/full"
+for n in $(seq 1 9); do
+  expect 201 -H "X-XSRF-TOKEN: $token" --data-binary @"$tmp/full" "$attachments?name=quota-$n.bin"
+done
+expect 409 -H "X-XSRF-TOKEN: $token" --data-binary @"$tmp/full" "$attachments?name=quota-overflow.bin"
+expect 200 "$attachments"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d)==10 and sum(x["size"] for x in d)==9*5242880+int(sys.argv[1])' "$(wc -c < "$tmp/upload")" < "$tmp/body"
+# Count quota is independent of the byte quota.
+for n in $(seq 1 40); do
+  expect 201 -H "X-XSRF-TOKEN: $token" --data-binary @"$tmp/upload" "$attachments?name=count-$n.bin"
+done
+expect 409 -H "X-XSRF-TOKEN: $token" --data-binary @"$tmp/upload" "$attachments?name=count-overflow.bin"
+expect 200 "$attachments"
+python3 -c 'import json,sys; assert len(json.load(sys.stdin))==50' < "$tmp/body"
+echo 'Attachment byte and count quota regression tests passed.'
+
 expect 400 -X POST "$base/api/auth/logout"
 expect 200 "$base/api/auth/csrf"
 token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' < "$tmp/body")
