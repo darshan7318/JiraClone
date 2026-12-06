@@ -42,3 +42,9 @@ Implementation, tests, review, CI evidence and documentation. Never mark unverif
 - CI [#55](https://github.com/darshan7318/JiraClone/actions/runs/47517444392) passed Release build, existing API smoke and Angular production build at bcaab8f. Status activity history and authorized paginated retrieval implemented. Dedicated regression tests added at 16b4fec; their CI remains pending. Next: verify tests, expand activity types, Angular timeline and attachments. No sprint acceptance claimed.
 
 - CI [#56](https://github.com/darshan7318/JiraClone/actions/runs/47517846318) and [#57](https://github.com/darshan7318/JiraClone/actions/runs/47517858511) passed, verifying status activity regression coverage. Creation and field history implemented at 7b6709f; description changes record metadata only to avoid retaining old sensitive text. Updated regression coverage pending CI. Next: verify new tests, then activity timeline and attachments.
+
+## Engineering checkpoint — 2026-12-06
+
+- CI [#64](https://github.com/darshan7318/JiraClone/actions/runs/47562564241) completed successfully at `3d57abcc0dcb9a8918b062e2e48a1c3cba5ba77b`, including the assignment history and actor attribution regression commit. Angular timeline and actor resolution are present in this baseline.
+- Sprint 06 remains open: attachment implementation, browser interaction testing and acceptance evidence are outstanding.
+- Attachment acceptance target: project-scoped access on every operation, CSRF protection for mutations, bounded upload and aggregate storage, safe download filenames, no inline execution, and regression tests for revoked membership and cross-project access. No attachment implementation is claimed yet.
