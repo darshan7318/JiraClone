@@ -201,6 +201,39 @@ expect 200 "$attachments"
 python3 -c 'import json,sys; assert len(json.load(sys.stdin))==50' < "$tmp/body"
 echo 'Attachment byte and count quota regression tests passed.'
 
+# Deletion authorization and quota recovery.
+expect 400 -X DELETE "$attachments/$attachment"
+expect 404 -X DELETE -H "X-XSRF-TOKEN: $token" "$base/api/projects/$restricted/issues/$issue/attachments/$attachment"
+expect 204 -X PUT -H "X-XSRF-TOKEN: $token" "$project/members/$member"
+jar="$memberjar"
+expect 200 "$base/api/auth/csrf"
+membertoken=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' < "$tmp/body")
+expect 404 -X DELETE -H "X-XSRF-TOKEN: $membertoken" "$attachments/$attachment"
+jar="$adminjar"
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$attachments/$attachment"
+expect 404 "$attachments/$attachment"
+expect 404 -X DELETE -H "X-XSRF-TOKEN: $token" "$attachments/$attachment"
+# Free both a count slot and the remaining small-file bytes.
+expect 200 "$attachments"
+large=$(python3 -c 'import json,sys; print(next(x["id"] for x in json.load(sys.stdin) if x["size"]==5242880))' < "$tmp/body")
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$attachments/$large"
+jar="$memberjar"
+expect 201 -H "X-XSRF-TOKEN: $membertoken" --data-binary @"$tmp/full" "$attachments?name=member-owned.bin"
+owned=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < "$tmp/body")
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $membertoken" "$attachments/$owned"
+expect 404 "$attachments/$owned"
+expect 201 -H "X-XSRF-TOKEN: $membertoken" --data-binary @"$tmp/upload" "$attachments?name=revoked.bin"
+owned=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < "$tmp/body")
+jar="$adminjar"
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$project/members/$member"
+jar="$memberjar"
+expect 404 -X DELETE -H "X-XSRF-TOKEN: $membertoken" "$attachments/$owned"
+jar="$adminjar"
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$attachments/$owned"
+expect 200 "$attachments"
+python3 -c 'import json,sys; assert len(json.load(sys.stdin))==48' < "$tmp/body"
+echo 'Attachment deletion authorization and quota recovery regression tests passed.'
+
 expect 400 -X POST "$base/api/auth/logout"
 expect 200 "$base/api/auth/csrf"
 token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' < "$tmp/body")
