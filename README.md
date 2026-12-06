@@ -46,5 +46,7 @@ Implementation, tests, review, CI evidence and documentation. Never mark unverif
 ## Engineering checkpoint — 2026-12-06
 
 - CI [#64](https://github.com/darshan7318/JiraClone/actions/runs/47562564241) completed successfully at `3d57abcc0dcb9a8918b062e2e48a1c3cba5ba77b`, including the assignment history and actor attribution regression commit. Angular timeline and actor resolution are present in this baseline.
-- Sprint 06 remains open: attachment implementation, browser interaction testing and acceptance evidence are outstanding.
-- Attachment acceptance target: project-scoped access on every operation, CSRF protection for mutations, bounded upload and aggregate storage, safe download filenames, no inline execution, and regression tests for revoked membership and cross-project access. No attachment implementation is claimed yet.
+- Sprint 06 remains open: Angular attachment management, browser interaction testing and acceptance evidence are outstanding.
+- Attachment acceptance target: project-scoped access on every operation, CSRF protection for mutations, bounded upload and aggregate storage, safe download filenames, no inline execution, and regression tests for revoked membership and cross-project access. Backend upload, list, download and deletion are implemented.
+
+- CI [#69](https://github.com/darshan7318/JiraClone/actions/runs/47646541644) passed Release compilation, API smoke tests and Angular production build at `10c10d1`. Deletion is restricted to the uploader with current membership or an administrator. Dedicated deletion, CSRF, cross-project, revoked membership and quota recovery assertions committed at `4d4563e`; their CI is pending. Physical deletion reclaims logical quota, not guaranteed secure erasure. Next: verify regression results, then Angular attachment management and activity integration. Sprint acceptance remains open.
