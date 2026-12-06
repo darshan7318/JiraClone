@@ -109,6 +109,22 @@ using (var scope = app.Services.CreateScope())
             );
             """);
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_IssueActivities_ProjectId_IssueId_CreatedAt" ON "IssueActivities" ("ProjectId", "IssueId", "CreatedAt");""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "IssueAttachments" (
+                "Id" TEXT NOT NULL PRIMARY KEY, "ProjectId" TEXT NOT NULL, "IssueId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL, "Content" BLOB NOT NULL, "Size" INTEGER NOT NULL,
+                "UploaderId" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL,
+                CHECK ("Size" BETWEEN 1 AND 5242880 AND length("Content") = "Size"),
+                FOREIGN KEY ("ProjectId", "IssueId") REFERENCES "Issues" ("ProjectId", "Id") ON DELETE CASCADE
+            );
+            """);
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_IssueAttachments_ProjectId_IssueId" ON "IssueAttachments" ("ProjectId", "IssueId");""");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER IF NOT EXISTS "IssueAttachments_Quota" BEFORE INSERT ON "IssueAttachments"
+            WHEN (SELECT COALESCE(SUM("Size"), 0) FROM "IssueAttachments" WHERE "ProjectId" = NEW."ProjectId") + NEW."Size" > 52428800
+            OR (SELECT COUNT(*) FROM "IssueAttachments" WHERE "ProjectId" = NEW."ProjectId" AND "IssueId" = NEW."IssueId") >= 50
+            BEGIN SELECT RAISE(ABORT, 'Attachment quota exceeded'); END;
+            """);
         await transaction.CommitAsync();
     }
     var email = builder.Configuration["Bootstrap:Email"];
@@ -411,6 +427,56 @@ issues.MapGet("/{id:guid}/activity", async (Guid projectId, Guid id, int? page, 
     var actors = await users.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).Select(u => new { u.Id, u.UserName }).ToDictionaryAsync(u => u.Id, u => u.UserName);
     return Results.Ok(entries.Select(a => new { a.Id, a.ProjectId, a.IssueId, a.ActorId, a.Kind, a.PreviousValue, a.CurrentValue, a.CreatedAt, ActorName = actors.GetValueOrDefault(a.ActorId) ?? "Former user" }));
 });
+issues.MapPost("/{id:guid}/attachments", async (Guid projectId, Guid id, string name, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users, IAntiforgery antiforgery) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+    if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
+    if (name.Length is < 1 or > 120 || name is "." or ".." || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ' ')) || string.IsNullOrWhiteSpace(name)) return Results.BadRequest();
+    const int maxBytes = 5 * 1024 * 1024;
+    if (context.Request.ContentLength > maxBytes) return Results.StatusCode(413);
+    using var buffer = new MemoryStream();
+    var chunk = new byte[8192];
+    int read;
+    while ((read = await context.Request.Body.ReadAsync(chunk.AsMemory(), context.RequestAborted)) != 0) {
+        if (buffer.Length + read > maxBytes) return Results.StatusCode(413);
+        await buffer.WriteAsync(chunk.AsMemory(0, read), context.RequestAborted);
+    }
+    if (buffer.Length == 0) return Results.BadRequest();
+    var attachmentId = Guid.NewGuid();
+    var content = buffer.ToArray();
+    var uploader = users.GetUserId(context.User)!;
+    var created = DateTime.UtcNow.ToString("O");
+    try {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "IssueAttachments" ("Id", "ProjectId", "IssueId", "Name", "Content", "Size", "UploaderId", "CreatedAt")
+            VALUES ({attachmentId}, {projectId}, {id}, {name}, {content}, {content.Length}, {uploader}, {created})
+            """, context.RequestAborted);
+    } catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteExtendedErrorCode == 1811) {
+        return Results.Conflict(new { error = "Attachment quota exceeded." });
+    }
+    return Results.Created($"/api/projects/{projectId}/issues/{id}/attachments/{attachmentId}", new { Id = attachmentId, Name = name, Size = content.Length });
+});
+issues.MapGet("/{id:guid}/attachments/{attachmentId:guid}", async (Guid projectId, Guid id, Guid attachmentId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    var rows = await db.Database.SqlQuery<AttachmentDownload>($"""
+        SELECT "Name", "Content" FROM "IssueAttachments"
+        WHERE "ProjectId" = {projectId} AND "IssueId" = {id} AND "Id" = {attachmentId}
+        """).ToListAsync(context.RequestAborted);
+    var file = rows.SingleOrDefault();
+    if (file is null) return Results.NotFound();
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    return Results.File(file.Content, "application/octet-stream", file.Name);
+});
+issues.MapGet("/{id:guid}/attachments", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    if (!await db.Issues.AnyAsync(i => i.ProjectId == projectId && i.Id == id)) return Results.NotFound();
+    return Results.Ok(await db.Database.SqlQuery<AttachmentMetadata>($"""
+        SELECT "Id", "Name", "Size", "UploaderId", "CreatedAt" FROM "IssueAttachments"
+        WHERE "ProjectId" = {projectId} AND "IssueId" = {id}
+        ORDER BY "CreatedAt" DESC, "Id" DESC LIMIT 50
+        """).ToListAsync(context.RequestAborted));
+});
 app.Run();
 static async Task<bool> CanAccessProject(Guid projectId, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users)
 {
@@ -436,3 +502,6 @@ public sealed record CreateSprintRequest(string Name, string? Goal, DateTimeOffs
 public sealed record SprintStateRequest(string State);
 
 public sealed record CommentRequest(string Body);
+
+public sealed record AttachmentDownload(string Name, byte[] Content);
+public sealed record AttachmentMetadata(Guid Id, string Name, int Size, string UploaderId, string CreatedAt);
