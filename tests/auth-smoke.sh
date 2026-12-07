@@ -184,6 +184,9 @@ expect 404 "$attachments/$attachment"
 expect 404 --data-binary @"$tmp/upload" "$attachments?name=denied.bin"
 jar="$adminjar"
 echo 'Attachment round-trip, download headers, validation and authorization smoke tests passed.'
+expect 200 "$activity"
+python3 -c 'import json,sys; d=json.load(sys.stdin); e=[x for x in d if x["kind"].startswith("Attachment")]; assert len(e)==1 and e[0]["kind"]=="AttachmentAdded" and e[0]["actorName"]==sys.argv[1] and e[0]["previousValue"] is None and e[0]["currentValue"] is None' "$email" < "$tmp/body"
+
 # Project byte quota: nine full-size uploads plus the existing small file fit.
 truncate -s 5242880 "$tmp/full"
 for n in $(seq 1 9); do
@@ -233,6 +236,13 @@ expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$attachments/$owned"
 expect 200 "$attachments"
 python3 -c 'import json,sys; assert len(json.load(sys.stdin))==48' < "$tmp/body"
 echo 'Attachment deletion authorization and quota recovery regression tests passed.'
+# Across both pages, successful mutations only: 52 uploads and four deletions.
+expect 200 "$activity?page=0"
+cp "$tmp/body" "$tmp/activity-first"
+expect 200 "$activity?page=1"
+python3 -c 'import json,sys,collections; d=json.load(open(sys.argv[1]))+json.load(sys.stdin); e=[x for x in d if x["kind"].startswith("Attachment")]; assert collections.Counter(x["kind"] for x in e)=={"AttachmentAdded":52,"AttachmentDeleted":4}; assert collections.Counter((x["kind"],x["actorName"]) for x in e)=={("AttachmentAdded",sys.argv[2]):50,("AttachmentAdded","ci-member@example.invalid"):2,("AttachmentDeleted",sys.argv[2]):3,("AttachmentDeleted","ci-member@example.invalid"):1}; assert all(x["previousValue"] is None and x["currentValue"] is None for x in e)' "$tmp/activity-first" "$email" < "$tmp/body"
+echo 'Attachment activity attribution, failed mutation suppression and metadata privacy tests passed.'
+
 
 expect 400 -X POST "$base/api/auth/logout"
 expect 200 "$base/api/auth/csrf"
