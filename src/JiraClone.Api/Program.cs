@@ -447,10 +447,14 @@ issues.MapPost("/{id:guid}/attachments", async (Guid projectId, Guid id, string 
     var uploader = users.GetUserId(context.User)!;
     var created = DateTime.UtcNow.ToString("O");
     try {
+        await using var transaction = await db.Database.BeginTransactionAsync(context.RequestAborted);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "IssueAttachments" ("Id", "ProjectId", "IssueId", "Name", "Content", "Size", "UploaderId", "CreatedAt")
             VALUES ({attachmentId}, {projectId}, {id}, {name}, {content}, {content.Length}, {uploader}, {created})
             """, context.RequestAborted);
+        db.Set<IssueActivity>().Add(new IssueActivity { ProjectId = projectId, IssueId = id, ActorId = uploader, Kind = "AttachmentAdded" });
+        await db.SaveChangesAsync(context.RequestAborted);
+        await transaction.CommitAsync(context.RequestAborted);
     } catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteExtendedErrorCode == 1811) {
         return Results.Conflict(new { error = "Attachment quota exceeded." });
     }
@@ -473,6 +477,7 @@ issues.MapDelete("/{id:guid}/attachments/{attachmentId:guid}", async (Guid proje
     if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
     var userId = users.GetUserId(context.User);
     var admin = context.User.IsInRole("Administrator");
+    await using var transaction = await db.Database.BeginTransactionAsync(context.RequestAborted);
     var deleted = await db.Database.ExecuteSqlInterpolatedAsync($"""
         DELETE FROM "IssueAttachments"
         WHERE "ProjectId" = {projectId} AND "IssueId" = {id} AND "Id" = {attachmentId}
@@ -480,7 +485,11 @@ issues.MapDelete("/{id:guid}/attachments/{attachmentId:guid}", async (Guid proje
               SELECT 1 FROM "ProjectMembers" WHERE "ProjectId" = {projectId} AND "UserId" = {userId}
           )))
         """, context.RequestAborted);
-    return deleted == 1 ? Results.NoContent() : Results.NotFound();
+    if (deleted != 1) return Results.NotFound();
+    db.Set<IssueActivity>().Add(new IssueActivity { ProjectId = projectId, IssueId = id, ActorId = userId!, Kind = "AttachmentDeleted" });
+    await db.SaveChangesAsync(context.RequestAborted);
+    await transaction.CommitAsync(context.RequestAborted);
+    return Results.NoContent();
 });
 issues.MapGet("/{id:guid}/attachments", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
