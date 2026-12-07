@@ -50,3 +50,9 @@ Implementation, tests, review, CI evidence and documentation. Never mark unverif
 - Attachment acceptance target: project-scoped access on every operation, CSRF protection for mutations, bounded upload and aggregate storage, safe download filenames, no inline execution, and regression tests for revoked membership and cross-project access. Backend upload, list, download and deletion are implemented.
 
 - CI [#69](https://github.com/darshan7318/JiraClone/actions/runs/47646541644) passed Release compilation, API smoke tests and Angular production build at `10c10d1`. Deletion is restricted to the uploader with current membership or an administrator. Dedicated deletion, CSRF, cross-project, revoked membership and quota recovery assertions committed at `4d4563e`; their CI is pending. Physical deletion reclaims logical quota, not guaranteed secure erasure. Next: verify regression results, then Angular attachment management and activity integration. Sprint acceptance remains open.
+
+## Engineering checkpoint — 2026-12-07
+
+- CI [#74](https://github.com/darshan7318/JiraClone/actions/runs/47794960475) passed Release compilation, API smoke tests and Angular production build at `7af80b45`, including attachment activity regression assertions. Angular attachment management and transactional activity history are in this baseline.
+- Authenticated session now exposes its own Identity ID (`57e937c`); Angular deletion controls and handler are restricted to uploader or administrator (`5cf2fc3`). Backend authorization remains authoritative, including membership revocation. CI for these changes is pending.
+- Sprint 06 remains open: verify new CI, add browser acceptance coverage and review outstanding acceptance criteria. No sprint checkbox changed.
