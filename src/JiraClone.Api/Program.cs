@@ -167,7 +167,7 @@ app.MapPost("/api/auth/logout", async (HttpContext context, IAntiforgery antifor
     await signIn.SignOutAsync();
     return Results.NoContent();
 }).RequireAuthorization();
-app.MapGet("/api/auth/me", (HttpContext context) => Results.Ok(new { name = context.User.Identity?.Name, administrator = context.User.IsInRole("Administrator") })).RequireAuthorization();
+app.MapGet("/api/auth/me", (HttpContext context, UserManager<IdentityUser> users) => Results.Ok(new { id = users.GetUserId(context.User), name = context.User.Identity?.Name, administrator = context.User.IsInRole("Administrator") })).RequireAuthorization();
 app.MapGet("/api/projects", async (WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
     var userId = users.GetUserId(context.User);
     var query = db.Projects.AsNoTracking();
