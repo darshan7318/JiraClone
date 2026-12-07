@@ -4,6 +4,7 @@ import { HttpClient, provideHttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 interface Summary { total:number; done:number; counts:{status:number;count:number}[]; activeSprint:Sprint|null; sprintCounts:{status:number;count:number}[]; }
 interface Sprint { id:string; name:string; goal:string; state:number; startsAt:string|null; endsAt:string|null; }
+interface Attachment { id:string; name:string; size:number; uploaderId:string; createdAt:string; }
 interface IssueActivity { id:string; kind:string; actorId:string; actorName?:string; previousValue:string|null; currentValue:string|null; createdAt:string; }
 interface IssueComment { id:string; body:string; authorId:string; authorName?:string; createdAt:string; }
 interface Issue { id:string; number:number; title:string; description:string; type:number; status:number; priority:number; assigneeId:string|null; }
@@ -99,7 +100,8 @@ interface Session { name: string; administrator: boolean; }
 <label for="issueType">Type</label><select id="issueType" #issueType><option>Task</option><option>Story</option><option>Bug</option><option>Epic</option></select>
 <label for="issuePriority">Priority</label><select id="issuePriority" #issuePriority><option>Medium</option><option>Low</option><option>High</option><option>Critical</option></select>
 <button [disabled]="busy()">Create issue</button></form>
-@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button><button [disabled]="busy()" (click)="openDiscussion(issue.id)">Discussion</button><button [disabled]="busy()" (click)="openActivity(issue.id)">History</button></article>
+@for(issue of filteredIssues();track issue.id){<article class="project-row"><strong>{{issueKey()}}-{{issue.number}}</strong><span>{{issue.title}}</span><span>{{statusLabels[issue.status]}}</span><button [disabled]="busy()" (click)="editingIssue.set(issue.id)">Edit</button><button [disabled]="busy()" (click)="openDiscussion(issue.id)">Discussion</button><button [disabled]="busy()" (click)="openActivity(issue.id)">History</button><button [disabled]="busy()" (click)="openAttachments(issue.id)">Attachments</button></article>
+@if(attachmentIssue()===issue.id){<section aria-label="Issue attachments"><h4>Attachments</h4><p>Up to 5 MiB per file. Latest 50 attachments.</p><form (submit)="uploadAttachment($event,attachmentFile)"><label>Choose file<input #attachmentFile type="file" required [disabled]="busy()"></label><button [disabled]="busy()">Upload</button></form>@for(file of attachments();track file.id){<article class="project-row"><span>{{file.name}} ({{file.size}} bytes)</span><a [href]="attachmentUrl(issue.id,file.id)" download>Download</a><button [disabled]="busy()" (click)="deleteAttachment(file)">Delete</button></article>} @empty {<p>No attachments on this list.</p>}<button [disabled]="busy()" (click)="openAttachments(issue.id)">Refresh</button><button [disabled]="busy()" (click)="resetAttachments()">Close attachments</button></section>}
 @if(activityIssue()===issue.id){<section aria-label="Issue activity"><h4>Activity history</h4>
 @for(entry of activity();track entry.id){<article style="overflow-wrap:anywhere"><small>{{entry.createdAt}} · {{entry.actorName || entry.actorId}}</small><p>{{entry.kind}}</p>@if(entry.previousValue!==null || entry.currentValue!==null){<p>{{entry.previousValue ?? "—"}} → {{entry.currentValue ?? "—"}}</p>}</article>} @empty {<p>No activity on this page.</p>}
 <button [disabled]="busy() || activityPage()===0" (click)="loadActivity(activityPage()-1)">Previous</button><button [disabled]="busy() || activity().length!==50" (click)="loadActivity(activityPage()+1)">Next</button><button [disabled]="busy()" (click)="loadActivity(0)">Refresh history</button><button [disabled]="busy()" (click)="resetActivity()">Close history</button></section>}
@@ -189,6 +191,16 @@ class App {
  statusLabels=['To do','In progress','Done'];
  statusValues=['Todo','InProgress','Done'];
  priorityValues=['Low','Medium','High','Critical'];
+ attachmentIssue=signal<string|null>(null);
+ attachments=signal<Attachment[]>([]);
+ resetAttachments(){this.attachmentIssue.set(null);this.attachments.set([]);}
+ attachmentUrl(issue:string,file?:string){return '/api/projects/'+encodeURIComponent(this.issueProjectId())+'/issues/'+encodeURIComponent(issue)+'/attachments'+(file?'/'+encodeURIComponent(file):'');}
+ private async refreshAttachments(issue:string){const project=this.issueProjectId();const rows=await firstValueFrom(this.http.get<Attachment[]>(this.attachmentUrl(issue)));if(this.issueProjectId()===project&&this.attachmentIssue()===issue)this.attachments.set(rows);}
+ async openAttachments(issue:string){if(this.busy())return;this.resetAttachments();this.attachmentIssue.set(issue);this.busy.set(true);this.error.set('');try{await this.refreshAttachments(issue);}catch{this.error.set('Unable to load attachments.');}finally{this.busy.set(false);}}
+ async uploadAttachment(event:Event,input:HTMLInputElement){event.preventDefault();const issue=this.attachmentIssue(),file=input.files?.[0];if(!issue||!file||this.busy())return;
+ if(file.size===0||file.size>5*1024*1024||file.name.length>120||!file.name.trim()||file.name==='.'||file.name==='..'||!/^[A-Za-z0-9._ -]+$/.test(file.name)){this.error.set('Choose a nonempty file up to 5 MiB with a supported filename.');return;}
+ this.busy.set(true);this.error.set('');try{const token=await this.csrf();await firstValueFrom(this.http.post(this.attachmentUrl(issue)+'?name='+encodeURIComponent(file.name),file,{headers:{'X-XSRF-TOKEN':token,'Content-Type':'application/octet-stream'}}));input.value='';try{await this.refreshAttachments(issue);}catch{this.attachments.set([]);this.error.set('Uploaded, but list refresh failed. Refresh before retrying.');}}catch(e:any){this.error.set(e.status===409?'Attachment quota exceeded.':'Unable to upload attachment.');}finally{this.busy.set(false);}}
+ async deleteAttachment(file:Attachment){const issue=this.attachmentIssue();if(!issue||this.busy()||!window.confirm('Delete this attachment?'))return;this.busy.set(true);this.error.set('');try{const token=await this.csrf();await firstValueFrom(this.http.delete(this.attachmentUrl(issue,file.id),{headers:{'X-XSRF-TOKEN':token}}));this.attachments.update(rows=>rows.filter(row=>row.id!==file.id));try{await this.refreshAttachments(issue);}catch{this.error.set('Deleted, but list refresh failed.');}}catch{this.error.set('Unable to delete attachment. Only the uploader or an administrator may delete it.');}finally{this.busy.set(false);}}
  activityIssue=signal<string|null>(null);
  activity=signal<IssueActivity[]>([]);
  activityPage=signal(0);
@@ -246,7 +258,7 @@ class App {
   finally{this.loading.set(false);}
  }
  async openIssues(id:string){
- this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.resetActivity();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
+ this.issueProjectId.set(id);this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.resetActivity();this.resetAttachments();this.clearIssueFilters();this.editingIssue.set(null);if(!id)return;
  this.busy.set(true);this.error.set('');
  try{await Promise.all([this.loadIssues(id),this.loadSprints(id)]);}catch{this.error.set('Unable to load issues.');}finally{this.busy.set(false);}
  }
@@ -327,7 +339,7 @@ class App {
  }
  async logout(){
   if(this.busy())return;this.busy.set(true);this.error.set('');
-  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.resetActivity();this.clearIssueFilters();this.editingIssue.set(null);}
+  try{const token=await this.csrf();await firstValueFrom(this.http.post('/api/auth/logout',null,{headers:{'X-XSRF-TOKEN':token}}));this.session.set(null);this.projects.set([]);this.members.set([]);this.assignedMembers.set([]);this.selectedProject.set('');this.issueProjectId.set('');this.summary.set(null);this.issues.set([]);this.sprints.set([]);this.resetPlanning();this.resetDiscussion();this.resetActivity();this.resetAttachments();this.clearIssueFilters();this.editingIssue.set(null);}
   catch{this.error.set('Sign-out failed. Please retry.');}
   finally{this.busy.set(false);}
  }
