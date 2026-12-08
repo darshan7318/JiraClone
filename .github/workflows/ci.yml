@@ -29,3 +29,24 @@ jobs:
         working-directory: src/web
       - run: npm run build
         working-directory: src/web
+      - name: Install browser test tooling
+        working-directory: src/web
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund @playwright/test@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Browser collaboration regression
+        working-directory: src/web
+        run: |
+          export CI_BOOTSTRAP_PASSWORD="Aa1!$(openssl rand -hex 20)"
+          export Bootstrap__Email=ci-admin@example.invalid
+          export Bootstrap__Password="$CI_BOOTSTRAP_PASSWORD"
+          export ASPNETCORE_ENVIRONMENT=Development
+          export ConnectionStrings__Workspace="Data Source=$RUNNER_TEMP/browser-workspace.db"
+          dotnet run --project ../JiraClone.Api -c Release --no-build --urls http://localhost:5080 > "$RUNNER_TEMP/browser-api.log" 2>&1 &
+          api_pid=$!
+          npm start -- --host localhost > "$RUNNER_TEMP/browser-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" || true' EXIT
+          curl --retry 30 --retry-connrefused --retry-delay 2 --fail http://localhost:5080/api/health
+          curl --retry 60 --retry-connrefused --retry-delay 2 --fail http://localhost:4200/
+          npx playwright test e2e/collaboration.spec.ts --workers=1 --reporter=line
