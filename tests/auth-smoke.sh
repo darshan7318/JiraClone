@@ -267,6 +267,28 @@ jar="$adminjar"
 expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$project/members/$member"
 echo 'Issue search filtering, validation and project authorization smoke tests passed.'
 
+# Non-vacuous literal matching and deterministic page boundaries.
+expect 201 -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d '{"title":"Search boundary 100%","type":"Task","priority":"High"}' "$project/issues"
+first=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < "$tmp/body")
+expect 201 -H 'Content-Type: application/json' -H "X-XSRF-TOKEN: $token" -d '{"title":"Search boundary 100x","type":"Task","priority":"High"}' "$project/issues"
+second=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' < "$tmp/body")
+expect 200 -D "$tmp/headers" "$search?q=Search%20boundary&pageSize=1"
+grep -qi '^cache-control: no-store' "$tmp/headers"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["hasMore"] is True and [x["id"] for x in d["items"]]==[sys.argv[1]]' "$second" < "$tmp/body"
+expect 200 "$search?q=Search%20boundary&pageSize=1&page=1"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["hasMore"] is False and d["page"]==1 and [x["id"] for x in d["items"]]==[sys.argv[1]]' "$first" < "$tmp/body"
+expect 200 "$search?q=Search%20boundary&pageSize=1&page=2"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["items"]==[] and d["hasMore"] is False' < "$tmp/body"
+expect 200 "$search?q=100%25"
+python3 -c 'import json,sys; assert [x["id"] for x in json.load(sys.stdin)["items"]]==[sys.argv[1]]' "$first" < "$tmp/body"
+expect 200 "$search?q=Search%20boundary&priority=Low"
+python3 -c 'import json,sys; assert json.load(sys.stdin)["items"]==[]' < "$tmp/body"
+expect 400 "$search?page=10001"
+expect 400 "$search?pageSize=0"
+expect 400 "$search?q=$(printf 'a%.0s' $(seq 1 201))"
+echo 'Search page boundaries, literal percent, cache policy and combined filters passed.'
+
+
 expect 400 -X POST "$base/api/auth/logout"
 expect 200 "$base/api/auth/csrf"
 token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' < "$tmp/body")
