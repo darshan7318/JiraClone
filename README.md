@@ -56,3 +56,8 @@ Implementation, tests, review, CI evidence and documentation. Never mark unverif
 - CI [#74](https://github.com/darshan7318/JiraClone/actions/runs/47794960475) passed Release compilation, API smoke tests and Angular production build at `7af80b45`, including attachment activity regression assertions. Angular attachment management and transactional activity history are in this baseline.
 - Authenticated session now exposes its own Identity ID (`57e937c`); Angular deletion controls and handler are restricted to uploader or administrator (`5cf2fc3`). Backend authorization remains authoritative, including membership revocation. CI [#77](https://github.com/darshan7318/JiraClone/actions/runs/47815396671) completed successfully at `46f9381`.
 - Sprint 06 remains open: add browser acceptance coverage and review outstanding acceptance criteria. No sprint checkbox changed.
+
+## Engineering checkpoint — 2026-12-09
+
+- CI [#81](https://github.com/darshan7318/JiraClone/actions/runs/48191809724) passed at `08eeffd`, including .NET Release build, API smoke tests, Angular production build, Chromium installation and administrator browser collaboration regression. Ubuntu 24.04 runner pin verified.
+- Member attachment ownership browser regression committed at `5dcfcc1`: isolated sessions, API fixture setup, non-owner delete control absent, own upload and deletion, administrator attachment preserved. CI verification pending. Backend remains authoritative. Sprint 06 stays open until verification and acceptance review.
