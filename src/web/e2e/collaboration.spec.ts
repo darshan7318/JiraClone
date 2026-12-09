@@ -37,3 +37,55 @@ test('administrator can collaborate on an issue through the Angular UI', async (
   await expect(history.locator('article').first()).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('project member can delete only their own attachment through the UI', async ({ browser }) => {
+  const password = process.env.CI_BOOTSTRAP_PASSWORD;
+  if (!password) throw new Error('CI_BOOTSTRAP_PASSWORD is required');
+  const admin = await browser.newContext();
+  const member = await browser.newContext();
+  try {
+    const api = admin.request;
+    const base = 'http://localhost:5080/api';
+    const csrf = async () => {
+      const response = await api.get(base + '/auth/csrf');
+      expect(response.ok()).toBeTruthy();
+      return { 'X-XSRF-TOKEN': (await response.json()).token };
+    };
+    expect((await api.post(base + '/auth/login', { headers: await csrf(), data: { email: 'ci-admin@example.invalid', password } })).status()).toBe(200);
+    const headers = await csrf();
+    const user = await api.post(base + '/users', { headers, data: { email: 'browser-member@example.invalid', password } });
+    expect(user.status()).toBe(201);
+    const userId = (await user.json()).id;
+    const project = await api.post(base + '/projects', { headers, data: { key: 'PERM', name: 'Permission regression' } });
+    expect(project.status()).toBe(201);
+    const projectId = (await project.json()).id;
+    const projectUrl = base + '/projects/' + projectId;
+    expect((await api.put(projectUrl + '/members/' + userId, { headers })).status()).toBe(204);
+    const issue = await api.post(projectUrl + '/issues', { headers, data: { title: 'Attachment ownership', type: 'Task', priority: 'Medium' } });
+    expect(issue.status()).toBe(201);
+    const attachmentUrl = projectUrl + '/issues/' + (await issue.json()).id + '/attachments';
+    expect((await api.post(attachmentUrl + '?name=admin-owned.txt', { headers: { ...headers, 'Content-Type': 'application/octet-stream' }, data: Buffer.from('admin') })).status()).toBe(201);
+    const page = await member.newPage();
+    await page.goto('http://localhost:4200');
+    await page.getByLabel('Email address').fill('browser-member@example.invalid');
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Attachments', exact: true }).click();
+    const attachments = page.getByRole('region', { name: 'Issue attachments' });
+    await expect(attachments.getByText('admin-owned.txt (5 bytes)')).toBeVisible();
+    await expect(attachments.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+    await attachments.getByLabel('Choose file').setInputFiles({ name: 'member-owned.txt', mimeType: 'text/plain', buffer: Buffer.from('member') });
+    await attachments.getByRole('button', { name: 'Upload', exact: true }).click();
+    await expect(attachments.getByText('member-owned.txt (6 bytes)')).toBeVisible();
+    await expect(attachments.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(1);
+    page.once('dialog', dialog => dialog.accept());
+    await attachments.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(attachments.getByText('member-owned.txt (6 bytes)')).toHaveCount(0);
+    await expect(attachments.getByText('admin-owned.txt (5 bytes)')).toBeVisible();
+    await expect(attachments.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  } finally {
+    await member.close();
+    await admin.close();
+  }
+});
