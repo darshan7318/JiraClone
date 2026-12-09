@@ -41,6 +41,8 @@ test('administrator can collaborate on an issue through the Angular UI', async (
 test('project member can delete only their own attachment through the UI', async ({ browser }) => {
   const password = process.env.CI_BOOTSTRAP_PASSWORD;
   if (!password) throw new Error('CI_BOOTSTRAP_PASSWORD is required');
+  // Bound individual actions so a missing control reports its locator before the test deadline.
+  test.setTimeout(60000);
   const admin = await browser.newContext();
   const member = await browser.newContext();
   try {
@@ -66,10 +68,14 @@ test('project member can delete only their own attachment through the UI', async
     const attachmentUrl = projectUrl + '/issues/' + (await issue.json()).id + '/attachments';
     expect((await api.post(attachmentUrl + '?name=admin-owned.txt', { headers: { ...headers, 'Content-Type': 'application/octet-stream' }, data: Buffer.from('admin') })).status()).toBe(201);
     const page = await member.newPage();
+    page.setDefaultTimeout(10000);
     await page.goto('http://localhost:4200');
     await page.getByLabel('Email address').fill('browser-member@example.invalid');
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Assigned projects' })).toBeVisible();
+    await page.locator('#issueProject').selectOption({ label: 'PERM — Permission regression' });
+    await expect(page.getByText('Attachment ownership', { exact: true }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Attachments', exact: true }).click();
     const attachments = page.getByRole('region', { name: 'Issue attachments' });
     await expect(attachments.getByText('admin-owned.txt (5 bytes)')).toBeVisible();
