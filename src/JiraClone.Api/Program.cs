@@ -240,6 +240,31 @@ issues.MapGet("", async (Guid projectId, WorkspaceDb db, HttpContext context, Us
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
     return Results.Ok(await db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId).OrderBy(i => i.Number).ToListAsync());
 });
+// Sprint 07: bounded, project-scoped search; existing issue directory remains compatible.
+issues.MapGet("/search", async (Guid projectId, string? q, string? status, string? priority, string? type, int? page, int? pageSize, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
+    if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
+    var index = page ?? 0;
+    var size = pageSize ?? 25;
+    var term = q?.Trim() ?? "";
+    if (index < 0 || index > 10000 || size < 1 || size > 100 || term.Length > 200) return Results.BadRequest();
+    var query = db.Issues.AsNoTracking().Where(i => i.ProjectId == projectId);
+    if (term.Length > 0) query = query.Where(i => i.Title.Contains(term) || i.Description.Contains(term));
+    if (status is not null) {
+        if (!Enum.TryParse<IssueStatus>(status, true, out var value) || !Enum.IsDefined(value) || !string.Equals(value.ToString(), status, StringComparison.OrdinalIgnoreCase)) return Results.BadRequest();
+        query = query.Where(i => i.Status == value);
+    }
+    if (priority is not null) {
+        if (!Enum.TryParse<IssuePriority>(priority, true, out var value) || !Enum.IsDefined(value) || !string.Equals(value.ToString(), priority, StringComparison.OrdinalIgnoreCase)) return Results.BadRequest();
+        query = query.Where(i => i.Priority == value);
+    }
+    if (type is not null) {
+        if (!Enum.TryParse<IssueType>(type, true, out var value) || !Enum.IsDefined(value) || !string.Equals(value.ToString(), type, StringComparison.OrdinalIgnoreCase)) return Results.BadRequest();
+        query = query.Where(i => i.Type == value);
+    }
+    var rows = await query.OrderByDescending(i => i.Number).Skip(index * size).Take(size + 1).ToListAsync(context.RequestAborted);
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Ok(new { items = rows.Take(size), page = index, pageSize = size, hasMore = rows.Count > size });
+});
 issues.MapGet("/{id:guid}", async (Guid projectId, Guid id, WorkspaceDb db, HttpContext context, UserManager<IdentityUser> users) => {
     if (!await CanAccessProject(projectId, db, context, users)) return Results.NotFound();
     var issue = await db.Issues.AsNoTracking().FirstOrDefaultAsync(i => i.ProjectId == projectId && i.Id == id);
