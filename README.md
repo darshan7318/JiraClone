@@ -12,7 +12,7 @@ Angular + TypeScript, ASP.NET Core .NET 8 Web API, EF Core, SQLite initially wit
 - [ ] Sprint 03: issues, epics, stories, bugs and subtasks
 - [ ] Sprint 04: Kanban and workflow transitions
 - [ ] Sprint 05: Scrum backlog and sprint planning
-- [ ] Sprint 06: comments, attachments and history
+- [x] Sprint 06: comments, attachments and history
 - [ ] Sprint 07: search and saved filters
 - [ ] Sprint 08: dashboards and agile reports
 - [ ] Sprint 09: notifications, audit and administration
@@ -63,3 +63,5 @@ Implementation, tests, review, CI evidence and documentation. Never mark unverif
 - Member attachment ownership browser regression committed at `5dcfcc1`: isolated sessions, API fixture setup, non-owner delete control absent, own upload and deletion, administrator attachment preserved. CI verification pending. Backend remains authoritative. Sprint 06 stays open until verification and acceptance review.
 
 - CI [#83](https://github.com/darshan7318/JiraClone/actions/runs/48200727677) failed: Release build, API smoke, Angular build, browser installation and administrator browser test passed; member browser test timed out. Source review found that the issue directory requires explicit project selection. Corrective test commit `8ac3aea` selects the assigned project, waits for the fixture issue and bounds browser actions to 10 seconds for actionable diagnostics. Correction CI pending; Sprint 06 remains open.
+
+- CI [#85](https://github.com/darshan7318/JiraClone/actions/runs/48208520677/job/147978480237) at `4441dd8` verified successful Release build, API smoke tests, Angular build, browser tooling and browser collaboration regression steps. Reviewed both browser scenarios: administrator comment literal rendering, attachment upload/download/delete and history; member ownership controls and preservation of administrator attachment. Sprint 06 feature acceptance recorded; broader migration, security hardening and release acceptance remain separate gates. Sprint 07 next: project-scoped search with bounded pagination, authorization regression tests and user-owned saved filters. Earlier sprint checkboxes remain unchanged pending their own formal review.
