@@ -244,6 +244,29 @@ python3 -c 'import json,sys,collections; d=json.load(open(sys.argv[1]))+json.loa
 echo 'Attachment activity attribution, failed mutation suppression and metadata privacy tests passed.'
 
 
+# Sprint 07: search validation, literal matching and membership enforcement.
+search="$project/issues/search"
+expect 200 "$search?q=Updated%20task&pageSize=1"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["page"]==0 and d["pageSize"]==1 and len(d["items"])==1 and d["items"][0]["id"]==sys.argv[1]' "$issue" < "$tmp/body"
+expect 200 "$search?q=Updated%20task&priority=High"
+python3 -c 'import json,sys; assert any(x["id"]==sys.argv[1] for x in json.load(sys.stdin)["items"])' "$issue" < "$tmp/body"
+expect 200 "$search?q=%25"
+python3 -c 'import json,sys; assert all("%" in x["title"] or "%" in x["description"] for x in json.load(sys.stdin)["items"])' < "$tmp/body"
+expect 400 "$search?page=-1"
+expect 400 "$search?pageSize=101"
+expect 400 "$search?status=99"
+expect 400 "$search?type=invalid"
+jar="$memberjar"
+expect 404 "$search"
+jar="$adminjar"
+expect 204 -X PUT -H "X-XSRF-TOKEN: $token" "$project/members/$member"
+jar="$memberjar"
+expect 200 "$search"
+expect 404 "$base/api/projects/$restricted/issues/search"
+jar="$adminjar"
+expect 204 -X DELETE -H "X-XSRF-TOKEN: $token" "$project/members/$member"
+echo 'Issue search filtering, validation and project authorization smoke tests passed.'
+
 expect 400 -X POST "$base/api/auth/logout"
 expect 200 "$base/api/auth/csrf"
 token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' < "$tmp/body")
